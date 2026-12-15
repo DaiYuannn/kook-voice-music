@@ -74,7 +74,7 @@ function onVolCommit(e: Event) {
 </script>
 
 <template>
-  <section class="flex flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+  <section class="flex min-w-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto">
     <div class="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-indigo-500/25 via-slate-800 to-sky-500/20">
       <img v-if="cur?.cover_url" :src="cur.cover_url" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" alt="" />
       <div v-else class="absolute inset-0 grid place-items-center text-slate-500">

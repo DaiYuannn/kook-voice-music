@@ -59,7 +59,7 @@ async function addResolved() {
 </script>
 
 <template>
-  <section class="flex min-h-[480px] flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+  <section class="flex min-h-[480px] min-w-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
     <!-- 搜索歌曲：网易云 + QQ音乐 -->
     <div>
       <div class="relative">
@@ -84,7 +84,7 @@ async function addResolved() {
       <p class="mt-2 text-[11px] text-slate-500">免登录公开接口：网易云 + QQ音乐（会员/版权受限的歌曲会取流失败并自动跳过）</p>
     </div>
 
-    <div class="min-h-[160px] flex-1 overflow-y-auto pr-1">
+    <div class="min-h-[160px] flex-1 overflow-y-auto pr-1 lg:min-h-0">
       <div v-if="searched && items.length === 0" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">没有找到匹配曲目</div>
       <div v-else-if="!searched" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">输入关键词搜索，或直接在下面粘贴 B站 链接</div>
       <ul v-else class="space-y-1.5">

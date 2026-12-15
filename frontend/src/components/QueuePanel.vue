@@ -44,7 +44,7 @@ function move(i: number, d: number) {
 </script>
 
 <template>
-  <section class="flex min-h-[480px] flex-col gap-3 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+  <section class="flex min-h-[480px] min-w-0 flex-col gap-3 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
     <div class="flex items-center justify-between">
       <div class="text-sm font-semibold">
         播放队列 <span class="ml-1 text-xs font-normal text-slate-400">{{ items.length }} 首</span>

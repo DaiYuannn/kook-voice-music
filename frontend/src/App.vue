@@ -11,7 +11,7 @@ onMounted(() => store.init())
 </script>
 
 <template>
-  <div class="flex min-h-screen flex-col">
+  <div class="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
     <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1020]/80 backdrop-blur">
       <div class="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-3 px-4">
         <div class="flex items-center gap-2">
@@ -37,7 +37,7 @@ onMounted(() => store.init())
       <AccountBar />
     </div>
 
-    <main class="mx-auto grid w-full max-w-[1500px] flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-[300px_minmax(0,1fr)_360px]">
+    <main class="mx-auto grid w-full max-w-[1500px] flex-1 grid-cols-1 gap-4 p-4 lg:min-h-0 lg:grid-cols-[300px_minmax(0,1fr)_360px] lg:grid-rows-1">
       <PlayerCard />
       <SearchPanel />
       <QueuePanel />
