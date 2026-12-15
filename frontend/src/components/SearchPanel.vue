@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { usePlayerStore } from '../store'
+import { fmtTime, sourceLabel } from '../format'
+import type { ResolvedMedia, SearchItem } from '../types'
+
+const store = usePlayerStore()
+
+// 在线搜索（网易云 + QQ音乐，免登录）
+const q = ref('')
+const searching = ref(false)
+const items = ref<SearchItem[]>([])
+const searched = ref(false)
+
+// B站 链接解析
+const url = ref('')
+const resolving = ref(false)
+const resolved = ref<ResolvedMedia | null>(null)
+const urlErr = ref('')
+
+async function doSearch() {
+  const kw = q.value.trim()
+  if (!kw) {
+    items.value = []
+    searched.value = false
+    return
+  }
+  searching.value = true
+  try {
+    items.value = await store.search(kw)
+    searched.value = true
+  } finally {
+    searching.value = false
+  }
+}
+
+async function doResolve() {
+  const u = url.value.trim()
+  if (!u || resolving.value) return
+  resolving.value = true
+  urlErr.value = ''
+  resolved.value = null
+  try {
+    const r = await store.resolve(u)
+    if (r) resolved.value = r
+  } catch (e) {
+    urlErr.value = (e as Error).message
+  } finally {
+    resolving.value = false
+  }
+}
+
+async function addResolved() {
+  if (!resolved.value) return
+  await store.addToken(resolved.value.token)
+  resolved.value = null
+  url.value = ''
+}
+</script>
+
+<template>
+  <section class="flex min-h-[480px] flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4">
+    <!-- 搜索歌曲：网易云 + QQ音乐 -->
+    <div>
+      <div class="relative">
+        <svg viewBox="0 0 24 24" class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+        <input
+          v-model="q"
+          placeholder="搜索歌名 / 歌手（网易云 + QQ音乐）…"
+          class="w-full rounded-xl border border-white/10 bg-black/25 py-3 pl-10 pr-24 text-sm outline-none placeholder:text-slate-500 focus:border-indigo-400"
+          @keyup.enter="doSearch"
+        />
+        <button
+          class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+          :disabled="searching"
+          @click="doSearch"
+        >
+          {{ searching ? '搜索中' : '搜索' }}
+        </button>
+      </div>
+      <p class="mt-2 text-[11px] text-slate-500">免登录公开接口：网易云 + QQ音乐（会员/版权受限的歌曲会取流失败并自动跳过）</p>
+    </div>
+
+    <div class="min-h-[160px] flex-1 overflow-y-auto pr-1">
+      <div v-if="searched && items.length === 0" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">没有找到匹配曲目</div>
+      <div v-else-if="!searched" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">输入关键词搜索，或直接在下面粘贴 B站 链接</div>
+      <ul v-else class="space-y-1.5">
+        <li
+          v-for="(it, i) in items"
+          :key="it.source + ':' + it.source_id"
+          class="group flex items-center gap-3 rounded-xl border border-transparent px-2 py-2 hover:border-white/8 hover:bg-white/[0.04]"
+        >
+          <span class="w-5 shrink-0 text-center text-xs tabular-nums text-slate-500">{{ i + 1 }}</span>
+          <img v-if="it.cover_url" :src="it.cover_url" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-lg object-cover" alt="" />
+          <div v-else class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-slate-700 to-slate-800 text-slate-400">
+            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M9 18V6l10-2v12" />
+              <circle cx="6.5" cy="18" r="2.5" />
+              <circle cx="16.5" cy="16" r="2.5" />
+            </svg>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-sm font-medium">{{ it.title }}</div>
+            <div class="mt-0.5 flex items-center gap-1.5 truncate text-xs text-slate-400">
+              <span class="shrink-0 rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-slate-300">{{ sourceLabel(it.source) }}</span>
+              <span v-if="it.vip" class="shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] text-red-300">VIP</span>
+              <span class="truncate">{{ it.artist || '未知歌手' }}<template v-if="it.album"> · {{ it.album }}</template></span>
+            </div>
+          </div>
+          <span class="hidden w-10 shrink-0 text-right text-xs tabular-nums text-slate-400 sm:inline">{{ it.duration_ms ? fmtTime(it.duration_ms) : '-:--' }}</span>
+          <button
+            class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-indigo-400/50 hover:bg-indigo-500/15 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/10 disabled:hover:bg-transparent"
+            :disabled="!!it.vip"
+            :title="it.vip ? '网易云会员/付费歌曲，免登录不可播放；可去 B站 找同名视频粘贴链接' : '加入队列'"
+            @click="store.addTrack(it)"
+          >
+            {{ it.vip ? '需会员' : '点歌' }}
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <!-- B站链接 -->
+    <div class="border-t border-white/8 pt-4">
+      <div class="flex items-baseline justify-between">
+        <div class="text-xs font-medium text-slate-300">粘贴 B站 链接点歌</div>
+        <span class="text-[11px] text-slate-500">视频链接 / b23.tv 短链 / BV 号</span>
+      </div>
+      <div class="mt-2 flex gap-2">
+        <input
+          v-model="url"
+          placeholder="https://www.bilibili.com/video/BV…"
+          class="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm outline-none placeholder:text-slate-500 focus:border-indigo-400"
+          @keyup.enter="doResolve"
+        />
+        <button
+          class="shrink-0 rounded-xl border border-white/10 px-4 py-2 text-xs text-slate-200 hover:bg-white/5 disabled:opacity-50"
+          :disabled="resolving"
+          @click="doResolve"
+        >
+          {{ resolving ? '解析中…' : '解析' }}
+        </button>
+      </div>
+      <p v-if="urlErr" class="mt-2 text-xs text-red-300">{{ urlErr }}</p>
+      <div v-if="resolved" class="mt-3 flex gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+        <img v-if="resolved.cover_url" :src="resolved.cover_url" referrerpolicy="no-referrer" class="h-16 w-16 shrink-0 rounded-lg object-cover" alt="" />
+        <div v-else class="grid h-16 w-16 shrink-0 place-items-center rounded-lg bg-slate-800 text-slate-500">
+          <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M10 9.5l5 2.5-5 2.5z" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="truncate text-sm font-medium">{{ resolved.title }}</div>
+          <div class="mt-0.5 truncate text-xs text-slate-400">
+            {{ resolved.artist || '未知作者' }} · {{ sourceLabel(resolved.source) }}
+            <template v-if="resolved.duration_ms"> · {{ fmtTime(resolved.duration_ms) }}</template>
+          </div>
+          <div class="mt-1.5 flex items-center gap-2">
+            <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">仅音频</span>
+            <button class="ml-auto rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400" @click="addResolved">加入队列</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>

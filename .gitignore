@@ -1,0 +1,39 @@
+# --- 敏感/内部（永远不要提交）---
+private/
+.env.deploy
+.env
+*.pem
+*.key
+*.crt
+*.p12
+cookie*.json
+secrets.env
+
+# --- 运行数据 ---
+*.db
+*.sqlite
+*.db-wal
+*.db-shm
+music/
+media/
+cookies/
+
+# --- 依赖与构建产物 ---
+node_modules/
+frontend/dist/
+frontend/node_modules/
+backend/target/
+target/
+__pycache__/
+*.pyc
+
+# --- 编辑器 / 系统 ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# --- WorkBuddy 记忆与日志 ---
+.workbuddy/
+*.log

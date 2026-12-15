@@ -1,0 +1,270 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tokio::sync::{broadcast, Mutex};
+
+use crate::config::Config;
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RepeatMode {
+    Off,
+    One,
+    All,
+}
+impl Default for RepeatMode {
+    fn default() -> Self {
+        RepeatMode::Off
+    }
+}
+impl RepeatMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RepeatMode::Off => "off",
+            RepeatMode::One => "one",
+            RepeatMode::All => "all",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "one" => RepeatMode::One,
+            "all" => RepeatMode::All,
+            _ => RepeatMode::Off,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub source: String,
+    pub source_id: Option<String>,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub local_path: Option<String>,
+    pub stream_url: Option<String>,
+    pub requested_by: String,
+    pub broadcast_allowed: bool,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CurrentTrack {
+    #[serde(flatten)]
+    pub track: Track,
+    /// 开始/恢复播放的墙钟毫秒；进度 = position_ms + (now - started_at_ms) / 1000…
+    pub started_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub revision: u64,
+    pub current: Option<CurrentTrack>,
+    pub paused: bool,
+    /// 已播放基准毫秒（暂停时定格；播放中为起点偏移）
+    pub position_ms: i64,
+    pub started_at_ms: Option<i64>,
+    pub volume: u8,
+    pub repeat_mode: RepeatMode,
+    pub shuffle: bool,
+    pub queue: Vec<Track>,
+    /// 给前端的瞬时提示（如某首歌取流失败被跳过）；为空表示无
+    #[serde(default)]
+    pub notice: Option<String>,
+    pub server_time_ms: i64,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            current: None,
+            paused: true,
+            position_ms: 0,
+            started_at_ms: None,
+            volume: 80,
+            repeat_mode: RepeatMode::Off,
+            shuffle: false,
+            queue: Vec::new(),
+            notice: None,
+            server_time_ms: now_ms(),
+        }
+    }
+}
+
+impl Snapshot {
+    /// 当前播放进度（毫秒），基于 started_at 推算。
+    pub fn current_position_ms(&self) -> i64 {
+        if self.paused || self.current.is_none() {
+            return self.position_ms;
+        }
+        match self.started_at_ms {
+            Some(t0) => (self.position_ms + (now_ms() - t0).max(0)).max(0),
+            None => self.position_ms,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Session {
+    pub username: String,
+    pub role: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResolvedMedia {
+    pub token: String,
+    pub source: String,
+    pub source_id: Option<String>,
+    pub title: String,
+    pub artist: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub cover_url: Option<String>,
+    pub webpage_url: String,
+    pub broadcast_allowed: bool,
+    pub note: Option<String>,
+    pub created_at: i64,
+}
+
+pub struct SharedState {
+    pub db: SqlitePool,
+    pub cfg: Config,
+    pub snap: Mutex<Snapshot>,
+    pub tx: broadcast::Sender<Snapshot>,
+    pub sessions: RwLock<HashMap<String, Session>>,
+    pub resolved: RwLock<HashMap<String, ResolvedMedia>>,
+    /// 音频线程无锁读取：暂停态 / 音量（由 update() 与启动时同步）
+    pub audio_paused: AtomicBool,
+    pub audio_volume: AtomicU8,
+}
+
+pub type AppState = Arc<SharedState>;
+
+impl SharedState {
+    pub fn new(db: SqlitePool, cfg: Config) -> Self {
+        let (tx, _) = broadcast::channel(64);
+        Self {
+            db,
+            cfg,
+            snap: Mutex::new(Snapshot::default()),
+            tx,
+            sessions: RwLock::new(HashMap::new()),
+            resolved: RwLock::new(HashMap::new()),
+            audio_paused: AtomicBool::new(true),
+            audio_volume: AtomicU8::new(80),
+        }
+    }
+
+    pub fn sync_audio_atomics(&self, s: &Snapshot) {
+        self.audio_paused.store(s.paused, Ordering::Relaxed);
+        self.audio_volume.store(s.volume, Ordering::Relaxed);
+    }
+
+    /// 串行改状态 → 自增 revision → 落库 → 广播。所有写操作都要走这里。
+    pub async fn update<F>(&self, f: F) -> Snapshot
+    where
+        F: FnOnce(&mut Snapshot),
+    {
+        let mut guard = self.snap.lock().await;
+        f(&mut guard);
+        guard.revision += 1;
+        guard.server_time_ms = now_ms();
+        let snap = guard.clone();
+        drop(guard);
+
+        if let Err(e) = persist_snapshot(&self.db, &snap).await {
+            tracing::error!(error = %e, "persist snapshot failed");
+        }
+        self.sync_audio_atomics(&snap);
+        let _ = self.tx.send(snap.clone());
+        snap
+    }
+
+    pub fn snapshot_of(&self, s: &Snapshot) -> Snapshot {
+        let mut c = s.clone();
+        c.server_time_ms = now_ms();
+        c
+    }
+}
+
+async fn persist_snapshot(db: &SqlitePool, s: &Snapshot) -> anyhow::Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM queue_items").execute(&mut *tx).await?;
+    for (i, t) in s.queue.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO queue_items (id, position, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&t.id)
+        .bind(i as i64)
+        .bind(&t.source)
+        .bind(&t.source_id)
+        .bind(&t.title)
+        .bind(&t.artist)
+        .bind(&t.album)
+        .bind(&t.cover_url)
+        .bind(t.duration_ms)
+        .bind(&t.local_path)
+        .bind(&t.stream_url)
+        .bind(&t.requested_by)
+        .bind(if t.broadcast_allowed { 1_i64 } else { 0_i64 })
+        .bind(t.created_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let current_json = match &s.current {
+        Some(c) => Some(serde_json::to_string(c)?),
+        None => None,
+    };
+    sqlx::query(
+        "UPDATE playback_state SET revision=?, current_json=?, position_ms=?, paused=?, volume=?, repeat_mode=?, shuffle=?, updated_at=? WHERE id=1",
+    )
+    .bind(s.revision as i64)
+    .bind(current_json)
+    .bind(s.position_ms)
+    .bind(if s.paused { 1_i64 } else { 0_i64 })
+    .bind(s.volume as i64)
+    .bind(s.repeat_mode.as_str())
+    .bind(if s.shuffle { 1_i64 } else { 0_i64 })
+    .bind(now_ms())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn record_history(db: &SqlitePool, t: &Track) {
+    let r = sqlx::query(
+        "INSERT INTO play_history (track_id, title, artist, source, source_id, album, cover_url, duration_ms, by, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&t.id)
+    .bind(&t.title)
+    .bind(&t.artist)
+    .bind(&t.source)
+    .bind(&t.source_id)
+    .bind(&t.album)
+    .bind(&t.cover_url)
+    .bind(t.duration_ms)
+    .bind(&t.requested_by)
+    .bind(now_ms())
+    .execute(db)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(error = %e, "insert history failed");
+    }
+}
