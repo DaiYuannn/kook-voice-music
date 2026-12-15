@@ -24,7 +24,30 @@ pub async fn init(cfg: &Config) -> anyhow::Result<SqlitePool> {
         .execute(&pool)
         .await?;
     ensure_history_columns(&pool).await?;
+    dedupe_history(&pool).await;
     Ok(pool)
+}
+
+/// 启动时清理历史里的重复曲目：同一首歌（source+source_id，或旧记录的 source+title+artist）只保留最新一条
+async fn dedupe_history(pool: &SqlitePool) {
+    let r = sqlx::query(
+        "DELETE FROM play_history WHERE id NOT IN (
+            SELECT MAX(id) FROM play_history GROUP BY
+              CASE WHEN source_id IS NOT NULL AND source_id <> ''
+                   THEN IFNULL(source,'') || ':' || source_id
+                   ELSE IFNULL(source,'') || ':t:' || title || ':' || IFNULL(artist,'')
+              END
+         )",
+    )
+    .execute(pool)
+    .await;
+    match r {
+        Ok(res) if res.rows_affected() > 0 => {
+            tracing::info!(removed = res.rows_affected(), "deduped play_history");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "dedupe play_history failed"),
+    }
 }
 
 /// 旧库升级：给 play_history 补上重播所需列（SQLite 没有 ADD COLUMN IF NOT EXISTS）

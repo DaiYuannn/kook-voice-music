@@ -203,7 +203,8 @@ token 过期/不存在 → `400 {"error":"解析结果已过期，请重新粘�
 | `POST` | `/api/v1/player/play` | 空闲（`current=null`）且有队列 → 取队首开始播放；有当前曲且暂停 → 继续；已在播 → 无变化 |
 | `POST` | `/api/v1/player/pause` | 暂停并定格 `position_ms`；音频线程停止发包 |
 | `POST` | `/api/v1/player/skip` | 记录当前曲历史；`repeat=one` 重播当前曲；否则取队首；队列空 → 停止并离房 |
-| `POST` | `/api/v1/player/stop` | 记录历史、清空 `current`、离房 |
+| `POST` | `/api/v1/player/stop` | 清空 `current`、停止推流；**默认留在语音频道**（不再自动离房），队列空了也不会退，下次点歌直接续推流 |
+| `POST` | `/api/v1/player/leave-voice` | 仅空闲时允许：手动 `voice/leave` 释放语音会话（播放中返回 400） |
 | `PUT` | `/api/v1/player/seek` | body `{ "position_ms": 60000 }`：调整播放进度。曲目时长已知时 clamp 到 `[0, duration-200]`。实现上让当前曲目实例 `started_at` 变新（引擎据此带 `-ss` 重启解码并继续推流）；`paused` 状态保持不变——暂停中 seek 会停在新位置，点继续从新位置播 |
 | `PUT` | `/api/v1/player/volume` | body `{ "value": 0-100 }`（越界 clamp）。PCM 增益实时生效，不断流 |
 | `PUT` | `/api/v1/player/mode` | body `{ "repeat": "off|one|all", "shuffle": true|false }`（均可选） |
@@ -211,7 +212,7 @@ token 过期/不存在 → `400 {"error":"解析结果已过期，请重新粘�
 以上请求 body 为空对象 `{}` 即可（POST 不带 body 也可）。响应均为最新 Snapshot。
 
 **行为说明**
-- 停止/队列播完后 `current=null`、`paused=true`，引擎自动 `voice/leave`。
+- 停止/队列播完后 `current=null`、`paused=true`；默认**不离开语音频道**（每 45s `keep-alive` 保活，`/health.engine.voice_channel` 仍非空）。配置 `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS>0` 才在空闲超时后 `voice/leave`，或调用 `/player/leave-voice`。
 - 取流失败：Snapshot 会先推一条 `notice="「歌名」无法播放：原因"`，随后自动 skip 到下一首（`revision` 连续增加）。
 - 进度条前端：点击/拖动松手后调用 `PUT /player/seek`；`duration_ms` 为空（如 QQ smartbox 回退结果）时不可拖动。
 - seek 会重启 FFmpeg（约百毫秒级短暂停顿），UDP 源端口与语音会话不变，不会重新 `voice/join`。

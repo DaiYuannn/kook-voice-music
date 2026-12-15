@@ -108,7 +108,7 @@ key 不变（仅 paused / volume / queue 变化）→ 什么也不做：
    - `send_to(ip:port)`（rtcp_mux 默认 true，推流地址为 `rtp://ip:port`）
    - 20ms `interval` 节拍发送（`MissedTickBehavior::Delay`），计数 `packets_sent` 暴露在 `/health.engine`
 5. **保活**：`keepalive_loop` 每 45s 检查：若已加入语音且（没在推流 或 处于暂停）→ `POST voice/keep-alive {channel_id}`，避免 KOOK 回收端口。
-6. **离开**：`current=None`（停止/队列播完）→ supervisor abort 任务并 `voice_leave {channel_id}`，记录 `last_leave` 时间。`voice/list` 应恢复为空。
+6. **空闲**：`current=None`（停止/队列播完）→ supervisor abort 任务但**默认不离房**（`KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS=0`），语音会话与 UDP socket 保留，`keepalive_loop` 每 45s `voice/keep-alive` 保活；再次播放时 `ensure_voice` 复用会话，不重新 `voice/join`、无 2.6s 冷却等待。配置了空闲超时（>0）则在超时且仍空闲时 `voice/leave`；也可 `POST /api/v1/player/leave-voice` 手动离房。`force_leave` 仅空闲时允许。
 
 ### 3.3 设计取舍与已知局限
 

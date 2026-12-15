@@ -249,6 +249,24 @@ async fn persist_snapshot(db: &SqlitePool, s: &Snapshot) -> anyhow::Result<()> {
 }
 
 pub async fn record_history(db: &SqlitePool, t: &Track) {
+    // 同一首歌只保留最近一次：「最近播放」去重（有 source_id 按 source+source_id，否则按 标题+歌手+来源）
+    let sid = t.source_id.clone().unwrap_or_default();
+    if !sid.is_empty() {
+        let _ = sqlx::query("DELETE FROM play_history WHERE source = ? AND source_id = ?")
+            .bind(&t.source)
+            .bind(&sid)
+            .execute(db)
+            .await;
+    } else {
+        let _ = sqlx::query(
+            "DELETE FROM play_history WHERE (source_id IS NULL OR source_id = '') AND title = ? AND IFNULL(artist,'') = ? AND IFNULL(source,'') = ?",
+        )
+        .bind(&t.title)
+        .bind(t.artist.clone().unwrap_or_default())
+        .bind(&t.source)
+        .execute(db)
+        .await;
+    }
     let r = sqlx::query(
         "INSERT INTO play_history (track_id, title, artist, source, source_id, album, cover_url, duration_ms, by, played_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )

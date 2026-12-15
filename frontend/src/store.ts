@@ -18,7 +18,15 @@ export const usePlayerStore = defineStore('player', () => {
   /** 最近播放列表（来自 /history；曲目开始/切歌/播完时自动刷新） */
   async function refreshHistory() {
     try {
-      recent.value = (await api.history(30)).items
+      const items = (await api.history(40)).items
+      // 二次去重兜底：同一首歌只保留最新一条
+      const seen = new Set<string>()
+      recent.value = items.filter((h) => {
+        const key = h.source_id ? `${h.source || ''}:${h.source_id}` : `${h.source || ''}:t:${h.title}:${h.artist || ''}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      }).slice(0, 30)
     } catch {}
   }
   function scheduleHistory() {

@@ -121,9 +121,43 @@ async fn apply(st: &AppState, s: &Snapshot, cur_key: &mut String) {
             *play_cell().lock().await = Some(h);
         }
         None => {
-            drop_voice(st).await;
+            // 播完/停止后默认**留在语音频道**（每 45s keep-alive 保活），下次点歌直接续推流不用重新 join。
+            // 如需空闲后自动离开，设置 KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS > 0。
+            if st.cfg.voice_idle_leave_secs > 0 {
+                let st2 = st.clone();
+                let secs = st.cfg.voice_idle_leave_secs;
+                let joined = { voice_cell().lock().await.is_some() };
+                if joined {
+                    tracing::info!(secs, "voice idle timer started");
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(secs)).await;
+                        let still_idle = { let g = st2.snap.lock().await; g.current.is_none() };
+                        if still_idle {
+                            tracing::info!(secs, "voice idle timeout, leaving channel");
+                            drop_voice(&st2).await;
+                        }
+                    });
+                }
+            } else {
+                let joined = { voice_cell().lock().await.is_some() };
+                if joined {
+                    tracing::info!("queue idle, staying in voice channel (keep-alive every 45s)");
+                }
+            }
         }
     }
+}
+
+/// 手动离开语音频道（仅空闲时允许；播放中由 supervisor 管理）
+pub async fn force_leave(st: &AppState) -> Result<(), String> {
+    {
+        let g = st.snap.lock().await;
+        if g.current.is_some() {
+            return Err("正在播放中，不能离开语音频道".to_string());
+        }
+    }
+    drop_voice(st).await;
+    Ok(())
 }
 
 async fn drop_voice(st: &AppState) {

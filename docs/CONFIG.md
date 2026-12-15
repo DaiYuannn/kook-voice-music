@@ -13,6 +13,7 @@
 | `KOOK_MUSIC_YTDLP` | `/opt/kook-music/bin/yt-dlp` | legacy 配置项（当前解析走原生 API，不调用 yt-dlp） |
 | `KOOK_MUSIC_CACHE_DIR` | `/var/lib/kook-music/cache` | 媒体缓存根目录；实际文件在 `cache/media/` |
 | `KOOK_MUSIC_CACHE_MAX_BYTES` | `10737418240`（10 GiB） | 缓存上限字节数，超出按最久未播淘汰；`0` 表示不淘汰 |
+| `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS` | `0` | 队列播完后多久自动 `voice/leave`（秒）；**0 = 不自动离开**，机器人留在语音频道并每 45s `keep-alive` 保活，下次点歌直接续推流不重新 join |
 | `KOOK_MUSIC_FFMPEG` | `ffmpeg` | FFmpeg 可执行文件（需带 libopus 编码器、能解码 mp3/aac/m4a/flac 等） |
 | `KOOK_BOT_TOKEN` | 空 | KOOK 机器人 Token（**必填**，否则 Gateway 不启动） |
 | `KOOK_GUILD_ID` | 空 | 机器人所在服务器 id（仅信息用途；当前代码未强依赖） |
@@ -85,8 +86,8 @@ SQLite 参数：`journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_tim
 | RTP | V=2，PT=`audio_pt`，SSRC=`audio_ssrc`，首包 Marker，`seq` 随机起始递增，`ts` 每包 +960 | 12 字节头 + Opus payload，`send_to(join.ip:join.port)` |
 | 发送节拍 | `tokio::interval(20ms)`，`MissedTickBehavior::Delay` | 背压由 FFmpeg 管道阻塞实现 |
 | 音量 | 0–100 → 线性增益 0.0–1.0，i16→f32→clamp→i16 | 每帧读取原子变量，100 时跳过多余运算 |
-| 语音保活 | 45 s（仅空闲或暂停时调用 `voice/keep-alive`） | 加入后即由 `keepalive_loop` 负责 |
-| 离房冷却 | `voice/leave` 后 ≥ 2600 ms 才允许再次 `voice/join` | KOOK 要求 2–3 秒 |
+| 语音保活 | 45 s（空闲或暂停时调用 `voice/keep-alive`） | 加入后即由 `keepalive_loop` 负责；队列播完不自动离房，靠保活维持端口 |
+| 离房冷却 | `voice/leave` 后 ≥ 2600 ms 才允许再次 `voice/join` | KOOK 要求 2–3 秒；默认只有空闲超时或手动 `/player/leave-voice` 才离房 |
 | voice join 重试 | 3 次，间隔 1.5 s | 失败中止播放并打 error 日志 |
 
 ## 6. 缓存与清理策略

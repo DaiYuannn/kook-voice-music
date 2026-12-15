@@ -128,6 +128,7 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/player/pause", post(api::player_pause))
         .route("/v1/player/skip", post(api::player_skip))
         .route("/v1/player/stop", post(api::player_stop))
+        .route("/v1/player/leave-voice", post(api::player_leave_voice))
         .route("/v1/player/seek", put(api::player_seek))
         .route("/v1/player/volume", put(api::player_volume))
         .route("/v1/player/mode", put(api::player_mode))

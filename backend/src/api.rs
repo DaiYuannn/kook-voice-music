@@ -335,6 +335,12 @@ pub async fn player_seek(
 #[derive(Deserialize)]
 pub struct VolumeBody { pub value: i64 }
 
+pub async fn player_leave_voice(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+    require_admin(&st, &headers)?;
+    crate::engine::force_leave(&st).await.map_err(ApiError::bad)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 pub async fn player_volume(
     State(st): State<AppState>,
     headers: HeaderMap,
