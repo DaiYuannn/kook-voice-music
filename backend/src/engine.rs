@@ -65,8 +65,10 @@ pub async fn status_snapshot() -> Value {
 
 pub fn spawn_supervisor(st: AppState) {
     let st2 = st.clone();
+    let st3 = st.clone();
     tokio::spawn(async move { supervisor(st).await });
     tokio::spawn(async move { keepalive_loop(st2).await });
+    tokio::spawn(async move { idle_loop(st3).await });
 }
 
 /// 以「当前曲目实例」为键：track_id + 曲目实例开始时间（重播同曲也会重新开始；暂停/恢复不变）。
@@ -121,43 +123,76 @@ async fn apply(st: &AppState, s: &Snapshot, cur_key: &mut String) {
             *play_cell().lock().await = Some(h);
         }
         None => {
-            // 播完/停止后默认**留在语音频道**（每 45s keep-alive 保活），下次点歌直接续推流不用重新 join。
-            // 如需空闲后自动离开，设置 KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS > 0。
-            if st.cfg.voice_idle_leave_secs > 0 {
-                let st2 = st.clone();
-                let secs = st.cfg.voice_idle_leave_secs;
-                let joined = { voice_cell().lock().await.is_some() };
-                if joined {
-                    tracing::info!(secs, "voice idle timer started");
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(secs)).await;
-                        let still_idle = { let g = st2.snap.lock().await; g.current.is_none() };
-                        if still_idle {
-                            tracing::info!(secs, "voice idle timeout, leaving channel");
-                            drop_voice(&st2).await;
-                        }
-                    });
-                }
-            } else {
-                let joined = { voice_cell().lock().await.is_some() };
-                if joined {
-                    tracing::info!("queue idle, staying in voice channel (keep-alive every 45s)");
-                }
-            }
+            // 空闲（无歌在播）后先留在频道里（keep-alive 45s），由 idle_loop 计时到点再离房并清缓存；
+            // 期间若来了新歌则由新任务接管，计时自动归零。
+            tracing::debug!("playback task ended; idle timer is handled by idle_loop");
         }
     }
 }
 
-/// 手动离开语音频道（仅空闲时允许；播放中由 supervisor 管理）
+/// 空闲超时 / 手动离开语音频道：先离开语音，再清空媒体缓存（只保留队列歌曲元数据，下次播放重新拉取）。
+/// 手动触发要求处于空闲（无歌播放中）；空闲计时由 idle_loop 在超时后直接调用内部版本。
 pub async fn force_leave(st: &AppState) -> Result<(), String> {
     {
         let g = st.snap.lock().await;
-        if g.current.is_some() {
-            return Err("正在播放中，不能离开语音频道".to_string());
+        if g.current.is_some() && !g.paused {
+            return Err("正在播放中，不能离开语音频道（可先停止/暂停）".to_string());
+        }
+    }
+    end_session(st).await;
+    Ok(())
+}
+
+/// 结束一次使用：若还停在暂停曲上则把它放回队首（保留列表），离房，清缓存。
+async fn end_session(st: &AppState) {
+    {
+        let (has_current, paused) = {
+            let g = st.snap.lock().await;
+            (g.current.is_some(), g.paused)
+        };
+        if has_current {
+            let _ = paused;
+            let _ = crate::core::stop(st).await; // current -> queue 首位
         }
     }
     drop_voice(st).await;
-    Ok(())
+    crate::cache::purge_all(st).await;
+}
+
+/// 空闲计时器：已加入语音且（没有在播的曲目 或 处于暂停）持续 N 秒 → 自动离房 + 清缓存。
+/// 队列歌曲 / 当前曲目（放回队首）都保留在 SQLite，下次使用直接从列表继续。
+async fn idle_loop(st: AppState) {
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.tick().await;
+    let mut idle_since: Option<i64> = None;
+    loop {
+        tick.tick().await;
+        let secs = st.cfg.voice_idle_leave_secs;
+        let joined = { voice_cell().lock().await.is_some() };
+        if !joined {
+            idle_since = None;
+            continue;
+        }
+        let (has_current, paused) = {
+            let g = st.snap.lock().await;
+            (g.current.is_some(), g.paused)
+        };
+        let idle = !has_current || paused;
+        if !idle {
+            idle_since = None;
+            continue;
+        }
+        let now = crate::state::now_ms();
+        let since = *idle_since.get_or_insert(now);
+        if secs == 0 {
+            continue;
+        }
+        if now - since >= (secs as i64) * 1000 {
+            tracing::info!(idle_secs = secs, "voice idle timeout: leaving channel & purging cache (queue kept)");
+            end_session(&st).await;
+            idle_since = None;
+        }
+    }
 }
 
 async fn drop_voice(st: &AppState) {

@@ -108,7 +108,7 @@ key 不变（仅 paused / volume / queue 变化）→ 什么也不做：
    - `send_to(ip:port)`（rtcp_mux 默认 true，推流地址为 `rtp://ip:port`）
    - 20ms `interval` 节拍发送（`MissedTickBehavior::Delay`），计数 `packets_sent` 暴露在 `/health.engine`
 5. **保活**：`keepalive_loop` 每 45s 检查：若已加入语音且（没在推流 或 处于暂停）→ `POST voice/keep-alive {channel_id}`，避免 KOOK 回收端口。
-6. **空闲**：`current=None`（停止/队列播完）→ supervisor abort 任务但**默认不离房**（`KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS=0`），语音会话与 UDP socket 保留，`keepalive_loop` 每 45s `voice/keep-alive` 保活；再次播放时 `ensure_voice` 复用会话，不重新 `voice/join`、无 2.6s 冷却等待。配置了空闲超时（>0）则在超时且仍空闲时 `voice/leave`；也可 `POST /api/v1/player/leave-voice` 手动离房。`force_leave` 仅空闲时允许。
+6. **空闲与自动退房**：`current=None`（队列播完/停止）或 `paused=true` 即视为空闲；`idle_loop` 每 5s 检查，持续 `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS`（默认 300s，0=永不）后执行 `end_session`：若当前曲还在（暂停）→ `core::stop` 把它插回队列首位 → `voice/leave` → `cache::purge_all` 清空媒体缓存文件与记录。再次播放（空闲期内）`ensure_voice` 复用会话不重新 join；`POST /api/v1/player/leave-voice` 手动触发同一 `end_session`（仅空闲/暂停允许）。队列和 current 均在 SQLite，重启/下次使用继续存在；只保留元数据，音频内容重新拉取。
 
 ### 3.3 设计取舍与已知局限
 
@@ -122,6 +122,7 @@ key 不变（仅 paused / volume / queue 变化）→ 什么也不做：
 
 - SQLite 单文件 `/var/lib/kook-music/music.db`，WAL。`playback_state` 单行保存 revision/当前曲目 JSON/位置/暂停/音量/模式/随机；`queue_items` 每次 `update()` 全量重写（队列很小，几十行以内，简单可靠）。
 - 启动顺序：建库/DDL → `load_snapshot` 恢复队列与播放状态 → `sync_audio_atomics` → 启动 Gateway/Engine（若恢复时 `current` 非空，会从头开始播放该曲）。
+- `queue_items` 与 `playback_state` 每次 `update()` 落库；`core::stop` 会把当前曲插回 `queue[0]`，因此「没听完就结束」的歌不会丢。
 - `play_history` **只在「新曲目开始」时插入一次**：`core::play` 取到新曲目、`core::skip` 切到下一首（含 repeat-one 重播、引擎自动切歌）都会调用 `spawn_history`；`stop` 不写，避免同一曲重复。前端「最近播放」列表读 `/api/v1/history` 并随快照 `revision` 变化去抖刷新；点击条目用记录里的 `source/source_id/…` 重新入队（`store.replayHistory` → `addTrack`）。
 - `media_cache`：`id(path key)`、`path`、`size`、`cached_at`、`last_played_at`。淘汰只按 `last_played_at ASC, cached_at ASC`。
 - `url_cache` 未落库：`ResolvedMedia` 存内存 `RwLock<HashMap<token, ResolvedMedia>>`（B站解析卡片用，24 位随机 token，不设过期）。

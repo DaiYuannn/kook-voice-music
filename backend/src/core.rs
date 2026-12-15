@@ -190,10 +190,13 @@ pub async fn skip_if_current(st: &AppState, expected_id: &str) -> Option<Snapsho
     Some(skip(st).await)
 }
 
+/// 结束当前播放：把正在播放的曲目放回队列首位（保留列表，下次直接从这首开始），清空 current。
+/// 历史在开始时已记录，不再重复写。
 pub async fn stop(st: &AppState) -> Snapshot {
-    // 曲目在开始时已记录进历史，这里不再重复写
     st.update(|s| {
-        s.current = None;
+        if let Some(cur) = s.current.take() {
+            s.queue.insert(0, cur.track);
+        }
         s.paused = true;
         s.position_ms = 0;
         s.started_at_ms = None;

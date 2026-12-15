@@ -19,7 +19,7 @@ pub struct Config {
     pub cache_dir: PathBuf,
     /// 缓存上限字节数，默认 10 GiB；超出按最久未播（LRU）删除
     pub cache_max_bytes: u64,
-    /// 空闲多久后自动离开语音频道（秒）。0 = 永不自动离开（停在频道里，每 45s 保活），默认 0
+    /// 空闲（无歌在播 / 已停止）多久后自动离开语音频道（秒）。默认 300（5 分钟）；0 = 永不自动离开
     pub voice_idle_leave_secs: u64,
 }
 
@@ -45,7 +45,7 @@ impl Config {
             cache_max_bytes: env("KOOK_MUSIC_CACHE_MAX_BYTES", &(10u64 * 1024 * 1024 * 1024).to_string())
                 .parse()
                 .unwrap_or(10 * 1024 * 1024 * 1024),
-            voice_idle_leave_secs: env("KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS", "0").parse().unwrap_or(0),
+            voice_idle_leave_secs: env("KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS", "300").parse().unwrap_or(300),
         }
     }
 }

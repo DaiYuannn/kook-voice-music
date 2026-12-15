@@ -107,3 +107,12 @@ Toast 会写明原因（来自引擎 `notice`）：
 - 网页进度条：点击/拖动松手后发 `PUT /api/v1/player/seek`；缺少 `duration_ms` 的曲目（如 QQ 搜索回退 smartbox 的结果）进度条不可拖动。
 - 引擎会重启 FFmpeg（带 `-ss`），语音会话/UDP 源端口不重建；日志出现新的 `playback started … start_ms=…`，旧任务没有 `playback ended` 属正常（被 abort）。
 - 播完的曲目不会消失：队列面板底部「最近播放」来自 `/api/v1/history`（最近 30 首，去重：只在开始时记录一次）。
+
+
+## 7. 空闲自动离开与列表保留
+
+- 行为：无歌在播（`current=null`，如队列播完或点了停止）或处于暂停，持续 `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS`（默认 300 秒）→ 若停在暂停曲则先把它放回队列首位 → 机器人离开语音频道（`voice/list` 变空）→ 清空 `/var/lib/kook-music/cache/media`。
+- 保留内容：`queue_items`（队首就是被放回的正在播放的歌）与 `playback_state` 在 SQLite 里；重启服务、隔天再来打开网页，列表仍在，直接点播放/继续即重新拉取音频。
+- 日志标志：`voice idle timeout: leaving channel & purging cache (queue kept) idle_secs=...`、`media cache purged (idle end) files=...`。
+- 调整：`KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS=600`（10 分钟）或 `0`（永不自动离开，留在频道用 45s keep-alive 维持）；改完重启服务。
+- 手动提前结束：`POST /api/v1/player/leave-voice`（仅当无歌播放中或已暂停时可用），同样保留队列并清缓存。

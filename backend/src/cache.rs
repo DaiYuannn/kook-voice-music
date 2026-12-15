@@ -256,3 +256,22 @@ pub async fn enforce_limit_to(st: &AppState, max_bytes: i64) -> usize {
     }
     removed
 }
+
+
+/// 清空全部媒体缓存（文件 + 记录）。空闲自动离开语音时调用：只保留歌曲元数据，下次播放重新拉取。
+pub async fn purge_all(st: &AppState) -> (usize, u64) {
+    let dir = media_dir(st);
+    let (files, bytes) = dir_usage(&dir);
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if e.path().is_file() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let _ = sqlx::query("DELETE FROM media_cache").execute(&st.db).await;
+    if files > 0 {
+        tracing::info!(files, bytes, "media cache purged (idle end)");
+    }
+    (files as usize, bytes)
+}

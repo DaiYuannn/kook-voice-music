@@ -13,7 +13,7 @@
 | `KOOK_MUSIC_YTDLP` | `/opt/kook-music/bin/yt-dlp` | legacy 配置项（当前解析走原生 API，不调用 yt-dlp） |
 | `KOOK_MUSIC_CACHE_DIR` | `/var/lib/kook-music/cache` | 媒体缓存根目录；实际文件在 `cache/media/` |
 | `KOOK_MUSIC_CACHE_MAX_BYTES` | `10737418240`（10 GiB） | 缓存上限字节数，超出按最久未播淘汰；`0` 表示不淘汰 |
-| `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS` | `0` | 队列播完后多久自动 `voice/leave`（秒）；**0 = 不自动离开**，机器人留在语音频道并每 45s `keep-alive` 保活，下次点歌直接续推流不重新 join |
+| `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS` | `300` | 空闲（无歌在播/暂停）多少秒后自动 `voice/leave` 并清空媒体缓存（只保留队列歌曲）；`0` = 不自动离开（留在频道，每 45s `keep-alive` 保活） |
 | `KOOK_MUSIC_FFMPEG` | `ffmpeg` | FFmpeg 可执行文件（需带 libopus 编码器、能解码 mp3/aac/m4a/flac 等） |
 | `KOOK_BOT_TOKEN` | 空 | KOOK 机器人 Token（**必填**，否则 Gateway 不启动） |
 | `KOOK_GUILD_ID` | 空 | 机器人所在服务器 id（仅信息用途；当前代码未强依赖） |
@@ -92,6 +92,7 @@ SQLite 参数：`journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_tim
 
 ## 6. 缓存与清理策略
 
+- **空闲结束清空**：空闲超时自动离房（或 `POST /player/leave-voice`）→ 删 `cache/media/*` 与 `media_cache` 全部记录；队列/当前曲元数据保留，下次播放重新下载。
 - 命中：`media_cache` 有记录且文件存在且大小 >0 → `UPDATE last_played_at=now`，直接返回路径。
 - 未命中：取流 → 写 `.{kind}-{id}.part` → rename 为 `{kind}-{id}.{ext}` → upsert 记录 → `enforce_limit`（SUM(size) ≤ max，按 `last_played_at ASC, cached_at ASC` 逐条删文件+记录）。
 - 启动：删除 `*.part` 与隐藏文件、删除表里无记录的文件、补跑一次 `enforce_limit`。
