@@ -283,6 +283,14 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		a.releaseTaskbar()
 		pPostQuitMessage.Call(0)
 		return 0
+	case wmMoving:
+		// 主窗口拖动中：靠近工作区边缘 16dp 内实时磁吸贴边（不改变窗口尺寸）
+		if lparam != 0 && a.mode == "main" {
+			rc := (*RECT)(unsafe.Pointer(lparam))
+			a.snapMainRect(rc)
+			return 1
+		}
+		return 0
 	case wmExitSizeMove:
 		// 拖动结束：迷你条贴边/拖到最边上变超小图标；主窗口贴边并记忆位置
 		if a.mode == "compact" {

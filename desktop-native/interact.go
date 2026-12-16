@@ -845,7 +845,30 @@ func (a *App) afterCompactDrag() {
 	a.snapCompactToEdge()
 }
 
-// 主窗口拖动结束：靠近左/右/上边 12dp 自动对齐屏幕边缘（未最大化时）
+// snapMainRect：主窗口靠近工作区上/下/左/右边缘 16dp 内对齐贴边（只改位置，不改尺寸）。
+func (a *App) snapMainRect(rc *RECT) {
+	if rc == nil {
+		return
+	}
+	wa := workAreaFor(*rc)
+	th := a.S(16)
+	w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+	nx, ny := rc.Left, rc.Top
+	if abs32(nx-wa.Left) <= th {
+		nx = wa.Left
+	} else if abs32(wa.Right-(nx+w)) <= th {
+		nx = wa.Right - w
+	}
+	if abs32(ny-wa.Top) <= th {
+		ny = wa.Top
+	} else if abs32(wa.Bottom-(ny+h)) <= th {
+		ny = wa.Bottom - h
+	}
+	rc.Left, rc.Top = nx, ny
+	rc.Right, rc.Bottom = nx+w, ny+h
+}
+
+// 主窗口拖动结束：靠近左/右/上/下边 16dp 自动对齐屏幕边缘
 func (a *App) snapMainToEdge() {
 	if a.mode != "main" {
 		return
@@ -854,20 +877,9 @@ func (a *App) snapMainToEdge() {
 		return
 	}
 	rc := a.currentWinRect()
-	wa := workAreaFor(rc)
-	th := a.S(12)
-	nx, ny := rc.Left, rc.Top
-	if abs32(rc.Left-wa.Left) <= th {
-		nx = wa.Left
-	} else if abs32(wa.Right-rc.Right) <= th {
-		nx = wa.Right - (rc.Right - rc.Left)
-	}
-	if abs32(rc.Top-wa.Top) <= th {
-		ny = wa.Top
-	} else if abs32(wa.Bottom-rc.Bottom) <= th {
-		ny = wa.Bottom - (rc.Bottom - rc.Top)
-	}
-	if nx != rc.Left || ny != rc.Top {
-		pSetWindowPos.Call(a.hwnd, 0, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+	before := rc
+	a.snapMainRect(&rc)
+	if rc.Left != before.Left || rc.Top != before.Top {
+		pSetWindowPos.Call(a.hwnd, 0, uintptr(rc.Left), uintptr(rc.Top), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 	}
 }
