@@ -44,7 +44,7 @@ function move(i: number, d: number) {
 </script>
 
 <template>
-  <section class="flex min-h-[480px] min-w-0 flex-col gap-3 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
+  <section class="flex min-h-[480px] min-w-0 flex-col gap-3 rounded-2xl border border-white/5 bg-[#111a22] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
     <div class="flex items-center justify-between">
       <div class="text-sm font-semibold">
         播放队列 <span class="ml-1 text-xs font-normal text-slate-400">{{ items.length }} 首</span>
@@ -77,8 +77,8 @@ function move(i: number, d: number) {
         class="flex cursor-grab items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors active:cursor-grabbing"
         :class="
           dragOver === i && dragFrom !== null && dragFrom !== i
-            ? 'border-indigo-400/60 bg-indigo-500/10'
-            : 'border-transparent bg-white/[0.02] hover:border-white/8 hover:bg-white/[0.05]'
+            ? 'border-emerald-400/60/60 bg-emerald-400/10'
+            : 'border-transparent bg-white/[0.02] hover:border-white/5 hover:bg-white/[0.05]'
         "
         @dragstart="onDragStart(i, $event)"
         @dragover="onDragOver(i, $event)"
@@ -131,7 +131,7 @@ function move(i: number, d: number) {
       </li>
     </ol>
 
-    <div class="border-t border-white/8 pt-3">
+    <div class="border-t border-white/5 pt-3">
       <div class="flex items-baseline justify-between">
         <div class="text-sm font-semibold">
           最近播放 <span class="ml-1 text-xs font-normal text-slate-400">{{ store.recent.length }} 首</span>
@@ -141,12 +141,12 @@ function move(i: number, d: number) {
       <ol v-if="store.recent.length" class="mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
         <li v-for="(h, i) in store.recent" :key="i">
           <button
-            class="group flex w-full items-center gap-2 rounded-lg bg-white/[0.02] px-2 py-1.5 text-left transition-colors hover:bg-indigo-500/10 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white/[0.02]"
+            class="group flex w-full items-center gap-2 rounded-lg bg-white/[0.02] px-2 py-1.5 text-left transition-colors hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white/[0.02]"
             :disabled="!h.source_id"
             :title="h.source_id ? '点击再播一次（空闲直接播放，在播则加入队列）' : '旧记录缺少来源信息，重新点歌一次后可点击重播'"
             @click="store.replayHistory(h)"
           >
-            <span class="grid h-5 w-5 shrink-0 place-items-center text-slate-600 group-hover:text-indigo-300">
+            <span class="grid h-5 w-5 shrink-0 place-items-center text-slate-600 group-hover:text-emerald-300">
               <svg viewBox="0 0 24 24" class="h-3 w-3" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
             </span>
             <div class="min-w-0 flex-1">
@@ -161,7 +161,5 @@ function move(i: number, d: number) {
       </ol>
       <p v-else class="mt-2 text-[11px] text-slate-600">还没有播放记录</p>
     </div>
-
-    <p class="text-[11px] leading-4 text-slate-600">同一队列多人共享；所有改动经服务端排队并实时同步给每个打开页面的用户。</p>
   </section>
 </template>

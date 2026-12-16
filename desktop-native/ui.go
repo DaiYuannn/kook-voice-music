@@ -13,19 +13,19 @@ import (
 // ---------------- 颜色 / 字体 ----------------
 
 const (
-	cBg      = 0x0f1412
-	cPanel   = 0x161d19
-	cPanel2  = 0x1d2620
-	cPanel3  = 0x26322b
-	cBorder  = 0x2c3a32
-	cText    = 0xf2f5f3
-	cDim     = 0x9aa7a0
-	cFaint   = 0x6c7a72
-	cAccent  = 0x1ed760
-	cAccentD = 0x18b04f
+	cBg      = 0x0c1218
+	cPanel   = 0x121b23
+	cPanel2  = 0x18232d
+	cPanel3  = 0x21303b
+	cBorder  = 0x273743
+	cText    = 0xeef4f8
+	cDim     = 0x9db0bd
+	cFaint   = 0x66798a
+	cAccent  = 0x5ee6c0
+	cAccentD = 0x3fd1a8
 	cWarn    = 0xf5b942
 	cDanger  = 0xf87171
-	cInk     = 0x04140b
+	cInk     = 0x062a22
 )
 
 const (

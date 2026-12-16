@@ -59,7 +59,7 @@ async function addResolved() {
 </script>
 
 <template>
-  <section class="flex min-h-[480px] min-w-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
+  <section class="flex min-h-[480px] min-w-0 flex-col gap-4 rounded-2xl border border-white/5 bg-[#111a22] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
     <!-- 搜索歌曲：网易云 + QQ音乐 -->
     <div>
       <div class="relative">
@@ -70,18 +70,17 @@ async function addResolved() {
         <input
           v-model="q"
           placeholder="搜索歌名 / 歌手（网易云 + QQ音乐）…"
-          class="w-full rounded-xl border border-white/10 bg-black/25 py-3 pl-10 pr-24 text-sm outline-none placeholder:text-slate-500 focus:border-indigo-400"
+          class="w-full rounded-xl border border-white/10 bg-[#0c131a] py-3 pl-10 pr-24 text-sm outline-none placeholder:text-slate-500 focus:border-emerald-400/70"
           @keyup.enter="doSearch"
         />
         <button
-          class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+          class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-emerald-400 px-4 py-1.5 text-xs font-medium text-[#062a22] hover:bg-emerald-300 disabled:opacity-50"
           :disabled="searching"
           @click="doSearch"
         >
           {{ searching ? '搜索中' : '搜索' }}
         </button>
       </div>
-      <p class="mt-2 text-[11px] text-slate-500">免登录公开接口：网易云 + QQ音乐（会员/版权受限的歌曲会取流失败并自动跳过）</p>
     </div>
 
     <div class="min-h-[160px] flex-1 overflow-y-auto pr-1 lg:min-h-0">
@@ -91,7 +90,7 @@ async function addResolved() {
         <li
           v-for="(it, i) in items"
           :key="it.source + ':' + it.source_id"
-          class="group flex items-center gap-3 rounded-xl border border-transparent px-2 py-2 hover:border-white/8 hover:bg-white/[0.04]"
+          class="group flex items-center gap-3 rounded-xl border border-transparent px-2 py-2 hover:border-white/5 hover:bg-white/[0.04]"
         >
           <span class="w-5 shrink-0 text-center text-xs tabular-nums text-slate-500">{{ i + 1 }}</span>
           <img v-if="it.cover_url" :src="it.cover_url" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-lg object-cover" alt="" />
@@ -112,7 +111,7 @@ async function addResolved() {
           </div>
           <span class="hidden w-10 shrink-0 text-right text-xs tabular-nums text-slate-400 sm:inline">{{ it.duration_ms ? fmtTime(it.duration_ms) : '-:--' }}</span>
           <button
-            class="shrink-0 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-indigo-400/50 hover:bg-indigo-500/15 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/10 disabled:hover:bg-transparent"
+            class="shrink-0 rounded-lg bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/10 disabled:hover:bg-transparent"
             :disabled="!!it.vip"
             :title="it.vip ? '网易云会员/付费歌曲，免登录不可播放；可去 B站 找同名视频粘贴链接' : '加入队列'"
             @click="store.addTrack(it)"
@@ -124,7 +123,7 @@ async function addResolved() {
     </div>
 
     <!-- B站链接 -->
-    <div class="border-t border-white/8 pt-4">
+    <div class="border-t border-white/5 pt-4">
       <div class="flex items-baseline justify-between">
         <div class="text-xs font-medium text-slate-300">粘贴 B站 链接点歌</div>
         <span class="text-[11px] text-slate-500">视频链接 / b23.tv 短链 / BV 号</span>
@@ -133,7 +132,7 @@ async function addResolved() {
         <input
           v-model="url"
           placeholder="https://www.bilibili.com/video/BV…"
-          class="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm outline-none placeholder:text-slate-500 focus:border-indigo-400"
+          class="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#0c131a] px-3 py-2.5 text-sm outline-none placeholder:text-slate-500 focus:border-emerald-400/70"
           @keyup.enter="doResolve"
         />
         <button
@@ -145,7 +144,7 @@ async function addResolved() {
         </button>
       </div>
       <p v-if="urlErr" class="mt-2 text-xs text-red-300">{{ urlErr }}</p>
-      <div v-if="resolved" class="mt-3 flex gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+      <div v-if="resolved" class="mt-3 flex gap-3 rounded-xl border border-white/10 bg-[#0c131a] p-3">
         <img v-if="resolved.cover_url" :src="resolved.cover_url" referrerpolicy="no-referrer" class="h-16 w-16 shrink-0 rounded-lg object-cover" alt="" />
         <div v-else class="grid h-16 w-16 shrink-0 place-items-center rounded-lg bg-slate-800 text-slate-500">
           <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -161,7 +160,7 @@ async function addResolved() {
           </div>
           <div class="mt-1.5 flex items-center gap-2">
             <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">仅音频</span>
-            <button class="ml-auto rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400" @click="addResolved">加入队列</button>
+            <button class="ml-auto rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-medium text-[#062a22] hover:bg-emerald-300" @click="addResolved">加入队列</button>
           </div>
         </div>
       </div>

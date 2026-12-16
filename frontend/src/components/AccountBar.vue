@@ -127,12 +127,12 @@ async function logout(provider: Provider) {
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2 text-xs">
+  <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-white/5 bg-[#111a22] px-3 py-2 text-xs">
     <span class="mr-1 text-slate-500">音乐账号</span>
     <div
       v-for="p in PROVIDERS"
       :key="p.id"
-      class="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-2.5 py-1.5"
+      class="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0c131a] px-2.5 py-1.5"
     >
       <span class="inline-block h-1.5 w-1.5 rounded-full" :class="accts[p.id].logged_in ? 'bg-emerald-400' : 'bg-slate-600'"></span>
       <span class="text-slate-300">{{ p.label }}</span>
@@ -142,7 +142,7 @@ async function logout(provider: Provider) {
       </template>
       <button
         v-else
-        class="rounded-md bg-indigo-500/90 px-2 py-0.5 text-[11px] text-white hover:bg-indigo-400"
+        class="rounded-md bg-emerald-400/90 px-2 py-0.5 text-[11px] text-[#062a22] hover:bg-emerald-300"
         @click="startLogin(p.id)"
       >
         扫码登录
@@ -172,7 +172,7 @@ async function logout(provider: Provider) {
         <button class="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:bg-white/5" @click="closeModal">关闭</button>
       </div>
 
-      <div class="mt-3 border-t border-white/8 pt-3 text-left">
+      <div class="mt-3 border-t border-white/5 pt-3 text-left">
         <button class="text-[11px] text-slate-400 underline decoration-dotted hover:text-slate-200" @click="showCookie = !showCookie">
           {{ showCookie ? '收起' : '扫码被风控？改用粘贴 Cookie 导入' }}
         </button>
@@ -181,10 +181,10 @@ async function logout(provider: Provider) {
             v-model="cookieText"
             rows="4"
             :placeholder="modal.provider === 'qq' ? '已登录 y.qq.com 后按 F12 → Network → 点任意 y.qq.com 请求 → 复制 Request Headers 里的整段 Cookie（需含 qm_keyst 与 uin）' : '已登录 music.163.com 后按 F12 → Network → 点任意 music.163.com 请求 → 复制 Request Headers 里的整段 Cookie（必须含 MUSIC_U；它 HttpOnly，document.cookie 拿不到）'"
-            class="w-full resize-none rounded-lg border border-white/10 bg-black/30 p-2 text-[11px] leading-4 text-slate-200 outline-none placeholder:text-slate-600 focus:border-indigo-400"
+            class="w-full resize-none rounded-lg border border-white/10 bg-black/30 p-2 text-[11px] leading-4 text-slate-200 outline-none placeholder:text-slate-600 focus:border-emerald-400/70"
           ></textarea>
           <button
-            class="mt-2 w-full rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+            class="mt-2 w-full rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-medium text-[#062a22] hover:bg-emerald-300 disabled:opacity-50"
             :disabled="importing || !cookieText.trim()"
             @click="doImportCookie"
           >

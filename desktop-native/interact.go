@@ -33,15 +33,18 @@ func (a *App) syncEdit(r RECT, visible bool, cue, mode string) {
 			pShowWindow.Call(a.hEdit, swShow)
 			a.editShown = true
 		}
-		cw := r.Right - r.Left
-		ch := r.Bottom - r.Top
-		if cw < 4 {
-			cw = 4
+		if r != a.lastEditRect {
+			cw := r.Right - r.Left
+			ch := r.Bottom - r.Top
+			if cw < 4 {
+				cw = 4
+			}
+			if ch < 4 {
+				ch = 4
+			}
+			pSetWindowPos.Call(a.hEdit, 0, uintptr(r.Left), uintptr(r.Top), uintptr(cw), uintptr(ch), swpNoZOrder|swpNoActivate)
+			a.lastEditRect = r
 		}
-		if ch < 4 {
-			ch = 4
-		}
-		pSetWindowPos.Call(a.hEdit, 0, uintptr(r.Left), uintptr(r.Top), uintptr(cw), uintptr(ch), swpNoZOrder|swpNoActivate)
 		if cue != a.editCueShown {
 			pSendMessageW.Call(a.hEdit, 0x1501, 1, uintptr(unsafe.Pointer(u16(cue))))
 			a.editCueShown = cue

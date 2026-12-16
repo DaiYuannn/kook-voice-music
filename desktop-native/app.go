@@ -73,6 +73,7 @@ type App struct {
 	editCue      string
 	editShown    bool
 	editCueShown string
+	lastEditRect RECT
 	editFontDpi  int32
 	progressRect RECT
 
@@ -108,6 +109,14 @@ var gWndProc = gWndProcInit()
 func gWndProcInit() uintptr { return 0 }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
+
+// goSafe：后台 goroutine 统一兜底 recover，任何异常都不能拖垮整个进程。
+func (a *App) goSafe(fn func()) {
+	go func() {
+		defer func() { _ = recover() }()
+		fn()
+	}()
+}
 
 func (a *App) post(fn func()) {
 	a.mu.Lock()
@@ -266,7 +275,7 @@ func (a *App) ensureCover(urlStr string) {
 		return
 	}
 	a.coverBusy[urlStr] = true
-	go func() {
+	a.goSafe(func() {
 		hc := &http.Client{Timeout: 8 * time.Second}
 		req, err := http.NewRequest("GET", urlStr, nil)
 		if err == nil {
@@ -309,7 +318,7 @@ func (a *App) ensureCover(urlStr string) {
 			delete(a.coverBusy, urlStr)
 			a.coverBad[urlStr] = true
 		})
-	}()
+	})
 }
 
 func toBGRA(img image.Image) *coverArt {
@@ -381,7 +390,7 @@ func (a *App) startClient(server, token string, initial *State) {
 	a.resultsErr = ""
 	a.tab = "queue"
 	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
-	go cl.run()
+	a.goSafe(cl.run)
 	a.invalidate()
 }
 
@@ -431,7 +440,7 @@ func (a *App) probeServer(server, token string, explicitToken bool) {
 	a.onboardBusy = true
 	a.onboardErr = ""
 	a.invalidate()
-	go func() {
+	a.goSafe(func() {
 		probe := newClient(a, server, token)
 		code, data, err := probe.do("GET", "/state", nil, 0)
 		a.post(func() {
@@ -468,7 +477,7 @@ func (a *App) probeServer(server, token string, explicitToken bool) {
 			_ = saveConfig(a.cfg)
 			a.startClient(server, token, &s)
 		})
-	}()
+	})
 }
 
 func shortErr(err error) string {

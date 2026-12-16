@@ -7,6 +7,7 @@ import QueuePanel from './components/QueuePanel.vue'
 import AccountBar from './components/AccountBar.vue'
 
 const store = usePlayerStore()
+const showAccounts = ref(false)
 onMounted(() => store.init())
 
 // 可选访问口令（服务端配置 KOOK_MUSIC_ACCESS_TOKEN 时启用）
@@ -34,40 +35,36 @@ async function submitToken() {
           v-model="tokenInput"
           type="password"
           placeholder="访问口令"
-          class="mt-4 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm outline-none focus:border-indigo-400"
+          class="mt-4 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm outline-none focus:border-emerald-400/70"
           @keyup.enter="submitToken"
         />
         <p v-if="tokenErr" class="mt-2 text-xs text-red-300">{{ tokenErr }}</p>
         <button
-          class="mt-3 w-full rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+          class="mt-3 w-full rounded-lg bg-emerald-400 px-4 py-2 text-sm font-medium text-[#062a22] hover:bg-emerald-300 disabled:opacity-50"
           :disabled="checking || !tokenInput.trim()"
           @click="submitToken"
         >{{ checking ? '验证中…' : '进入' }}</button>
       </div>
     </div>
 
-    <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1020]">
-      <div class="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-3 px-4">
-        <div class="flex items-center gap-2">
-          <span class="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-sky-400 text-sm font-bold text-white">K</span>
-          <div class="leading-tight">
-            <div class="text-sm font-semibold tracking-wide">KOOK Music</div>
-            <div class="text-[11px] text-slate-400">共享播放器</div>
-          </div>
-        </div>
-        <span
-          class="ml-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2 py-0.5 text-[11px]"
-          :class="store.wsStatus === 'online' ? 'text-emerald-300' : 'text-amber-300'"
-        >
+    <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1117]">
+      <div class="mx-auto flex h-12 w-full max-w-[1500px] items-center gap-3 px-4">
+        <span class="grid h-7 w-7 place-items-center rounded-lg bg-emerald-400 text-xs font-bold text-[#062a22]">蟹</span>
+        <span class="text-sm font-semibold">蟹Bro</span>
+        <span class="inline-flex items-center gap-1.5 text-[11px]" :class="store.wsStatus === 'online' ? 'text-emerald-300' : 'text-amber-300'">
           <span class="inline-block h-1.5 w-1.5 rounded-full" :class="store.wsStatus === 'online' ? 'bg-emerald-400' : 'bg-amber-400'"></span>
-          {{ store.wsStatus === 'online' ? '实时连接' : '重连中' }}
+          {{ store.wsStatus === 'online' ? '实时同步' : '重连中' }}
         </span>
         <div class="flex-1"></div>
-        <span class="hidden text-xs text-slate-400 sm:inline">朋友共享 · 复制链接就能一起听</span>
+        <button
+          class="rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-white/5"
+          :class="showAccounts ? 'bg-white/5 text-white' : ''"
+          @click="showAccounts = !showAccounts"
+        >音乐账号</button>
       </div>
     </header>
 
-    <div class="mx-auto w-full max-w-[1500px] px-4 pt-4">
+    <div v-if="showAccounts" class="mx-auto w-full max-w-[1500px] px-4 pt-3">
       <AccountBar />
     </div>
 

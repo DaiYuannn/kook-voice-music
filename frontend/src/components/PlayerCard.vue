@@ -96,8 +96,8 @@ function onVolCommit(e: Event) {
 </script>
 
 <template>
-  <section class="flex min-w-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto">
-    <div class="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-indigo-500/25 via-slate-800 to-sky-500/20">
+  <section class="flex min-w-0 flex-col gap-4 rounded-2xl border border-white/5 bg-[#111a22] p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+    <div class="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-emerald-500/15 via-[#15202a] to-teal-500/10">
       <img v-if="cur?.cover_url" :src="cur.cover_url" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" alt="" />
       <div v-else class="absolute inset-0 grid place-items-center text-slate-500">
         <svg viewBox="0 0 24 24" class="h-16 w-16 opacity-60" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -137,7 +137,7 @@ function onVolCommit(e: Event) {
           class="h-1.5 w-full overflow-hidden rounded-full bg-white/10 transition-[height] group-hover:h-2"
           :class="dragging ? '!h-2' : ''"
         >
-          <div class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-sky-300" :style="{ width: pct + '%' }"></div>
+          <div class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-200" :style="{ width: pct + '%' }"></div>
         </div>
         <span
           v-if="seekable"
@@ -162,7 +162,7 @@ function onVolCommit(e: Event) {
         <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
       </button>
       <button
-        class="grid h-12 w-12 place-items-center rounded-full bg-indigo-500 text-white shadow-lg shadow-indigo-500/25 hover:bg-indigo-400 disabled:opacity-40"
+        class="grid h-12 w-12 place-items-center rounded-full bg-emerald-400 text-[#062a22] shadow-lg shadow-emerald-400/20 hover:bg-emerald-300 disabled:opacity-40"
         
         :title="playing ? '暂停' : '播放'"
         @click="playing ? store.pause() : store.play()"
@@ -211,7 +211,7 @@ function onVolCommit(e: Event) {
       </button>
       <button
         class="flex-1 rounded-lg border px-2 py-1.5 text-xs hover:bg-white/5 disabled:opacity-40"
-        :class="snap?.shuffle ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200' : 'border-white/10 text-slate-300'"
+        :class="snap?.shuffle ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-white/10 text-slate-300'"
         
         @click="store.toggleShuffle()"
       >

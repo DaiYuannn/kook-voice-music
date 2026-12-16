@@ -198,7 +198,7 @@ func (c *Client) postState(s *State) {
 // ---------------- high level actions (异步，从 UI 线程调用) ----------------
 
 func (c *Client) fetchState() {
-	go func() {
+	c.app.goSafe(func() {
 		code, data, err := c.do("GET", "/state", nil, 0)
 		if err != nil {
 			c.post(func() { c.app.wsStatus = "offline"; c.app.invalidate() })
@@ -216,11 +216,11 @@ func (c *Client) fetchState() {
 		if json.Unmarshal(data, &s) == nil {
 			c.postState(&s)
 		}
-	}()
+	})
 }
 
 func (c *Client) action(method, path string, body any, rev uint64, okMsg string) {
-	go func() {
+	c.app.goSafe(func() {
 		code, data, err := c.do(method, path, body, rev)
 		if err != nil {
 			c.fail(err)
@@ -246,7 +246,7 @@ func (c *Client) action(method, path string, body any, rev uint64, okMsg string)
 		if okMsg != "" {
 			c.post(func() { c.app.toast(okMsg) })
 		}
-	}()
+	})
 }
 
 func (c *Client) playPause(rev uint64, playing bool) {
@@ -298,7 +298,7 @@ func (c *Client) queueAdd(ri ResultItem, rev uint64) {
 }
 
 func (c *Client) search(q string) {
-	go func() {
+	c.app.goSafe(func() {
 		code, data, err := c.do("GET", "/search?q="+url.QueryEscape(q)+"&source=all", nil, 0)
 		if err != nil {
 			c.post(func() {
@@ -348,11 +348,11 @@ func (c *Client) search(q string) {
 			}
 			c.app.invalidate()
 		})
-	}()
+	})
 }
 
 func (c *Client) resolve(raw string) {
-	go func() {
+	c.app.goSafe(func() {
 		code, data, err := c.do("POST", "/url/resolve", map[string]any{"url": raw}, 0)
 		if err != nil {
 			c.post(func() {
@@ -389,7 +389,7 @@ func (c *Client) resolve(raw string) {
 			c.app.scroll = 0
 			c.app.invalidate()
 		})
-	}()
+	})
 }
 
 // ---------------- WebSocket 客户端（标准库手写 RFC6455） ----------------
@@ -599,10 +599,10 @@ func (c *Client) wsSession() (bool, error) {
 	}
 	defer w.conn.Close()
 	everOnline := false
-	go func() {
+	c.app.goSafe(func() {
 		<-c.stopCh
 		_ = w.conn.Close()
-	}()
+	})
 	var frag []byte
 	for {
 		_ = w.conn.SetReadDeadline(time.Now().Add(60 * time.Second))

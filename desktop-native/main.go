@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -27,7 +28,16 @@ func setDarkTitle(hwnd uintptr) {
 	pDwmSetWindowAttribute.Call(hwnd, 34, uintptr(unsafe.Pointer(&border)), 4)
 }
 
-func editSubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+func editSubclassProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			old := uintptr(0)
+			if gApp != nil {
+				old = gApp.oldEditProc
+			}
+			r, _, _ = pCallWindowProcW.Call(old, hwnd, msg, wparam, lparam)
+		}
+	}()
 	a := gApp
 	if a != nil && msg == wmKeyDown {
 		switch wparam {
@@ -43,11 +53,17 @@ func editSubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	if a != nil {
 		old = a.oldEditProc
 	}
-	r, _, _ := pCallWindowProcW.Call(old, hwnd, msg, wparam, lparam)
+	r, _, _ = pCallWindowProcW.Call(old, hwnd, msg, wparam, lparam)
 	return r
 }
 
-func wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
+	// 回调里绝不能让 panic 逃逸到系统；出错时退回默认处理，避免进程被终止
+	defer func() {
+		if rec := recover(); rec != nil {
+			r, _, _ = pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
+		}
+	}()
 	a := gApp
 	if a == nil {
 		r, _, _ := pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
@@ -202,11 +218,16 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		pPostQuitMessage.Call(0)
 		return 0
 	}
-	r, _, _ := pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
+	r, _, _ = pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
 	return r
 }
 
 func main() {
+	// 关键：Win32 窗口/消息循环必须固定在创建它的 OS 线程上。
+	// 不锁定时 Go 调度器可能把主 goroutine 迁到别的线程，GetMessage 取不到本窗口消息 → 假死（AppHang）。
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	// 高 DPI：Per-Monitor V2（旧系统失败则忽略）
 	pSetProcessDpiAwareCtx.Call(^uintptr(3))
 
