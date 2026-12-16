@@ -1,7 +1,7 @@
 //! 音频引擎：状态变化 → 语音会话（voice/join 一次）→ FFmpeg 解码 PCM → 增益 → libopus → RTP(UDP)。
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,10 @@ static LAST_LEAVE: OnceLock<tokio::sync::Mutex<Option<Instant>>> = OnceLock::new
 static CUR_KEY: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
 static STREAMING: AtomicBool = AtomicBool::new(false);
 static PACKETS_SENT: AtomicU64 = AtomicU64::new(0);
+/// 同一语音会话内 RTP 序号/时间戳必须连续（切歌只换内容，不重置 SSRC）。
+/// 每次新 voice/join 时随机一次初值，之后所有曲目/seek 共用同一组递增计数器。
+static RTP_SEQ: AtomicU32 = AtomicU32::new(0);
+static RTP_TS: AtomicU32 = AtomicU32::new(0);
 
 fn voice_cell() -> &'static tokio::sync::Mutex<Option<VoiceSession>> {
     VOICE.get_or_init(|| tokio::sync::Mutex::new(None))
@@ -114,8 +118,10 @@ async fn apply(st: &AppState, s: &Snapshot, cur_key: &mut String) {
     *cur_key = k.clone();
     *cur_key_cell().lock().unwrap() = k;
 
-    if let Some(h) = play_cell().lock().await.take() {
+    let prev_task = { play_cell().lock().await.take() };
+    if let Some(h) = prev_task {
         h.abort();
+        let _ = h.await;
         STREAMING.store(false, Ordering::Relaxed);
     }
 
@@ -245,6 +251,9 @@ async fn ensure_voice(st: &AppState) -> Result<(VoiceInfo, Arc<UdpSocket>), Stri
         local_udp = %local, bitrate = info.bitrate, ssrc = %info.audio_ssrc,
         pt = %info.audio_pt, rtcp_mux = info.rtcp_mux, "voice joined"
     );
+    // 新语音会话：随机初始化一次 RTP 序号/时间戳；之后切歌/seek 都沿用递增计数器
+    RTP_SEQ.store((rand::random::<u16>()) as u32, Ordering::Relaxed);
+    RTP_TS.store(rand::random::<u32>(), Ordering::Relaxed);
     let mut g = voice_cell().lock().await;
     *g = Some(VoiceSession {
         channel_id: ch,
@@ -399,8 +408,6 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
 
     let ssrc: u32 = info.audio_ssrc.parse().unwrap_or(1111);
     let pt: u8 = info.audio_pt.parse().unwrap_or(111).min(127);
-    let mut seq: u16 = rand::random();
-    let mut ts: u32 = ((start_ms.max(0) as u64 * 48) as u32).wrapping_add(rand::random::<u16>() as u32);
     let mut first = true;
 
     let mut buf = vec![0u8; 3840]; // 960 采样 × 2ch × 2byte
@@ -448,6 +455,9 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
                 continue;
             }
         };
+        // 序号/时间戳原子递增：切歌、seek、旧任务残留包都不会造成同 SSRC 下跳变/重号
+        let seq = (RTP_SEQ.fetch_add(1, Ordering::Relaxed) & 0xFFFF) as u16;
+        let ts = RTP_TS.fetch_add(960, Ordering::Relaxed);
         packet[0] = 0x80;
         packet[1] = if first {0x80 | pt} else {pt};
         packet[2..4].copy_from_slice(&seq.to_be_bytes());
@@ -459,8 +469,6 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
             }
             Err(e) => tracing::warn!(error = %e, target = %target, "udp send failed"),
         }
-        seq = seq.wrapping_add(1);
-        ts = ts.wrapping_add(960);
         first = false;
         ticker.tick().await;
     }
