@@ -47,3 +47,6 @@ desktop/CrabBro-Win64-*/
 desktop-native/*.exe
 desktop-native/*.zip
 desktop-native/shot_*.png
+
+*~
+desktop-native/*.exe~
