@@ -394,6 +394,7 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     let _ = enc.set_bitrate(opus::Bitrate::Bits(bitrate));
     let _ = enc.set_vbr(false);
     let _ = enc.set_complexity(st.cfg.opus_complexity.clamp(0, 10) as i32);
+    let _ = enc.set_signal(opus::Signal::Music);
     let _ = enc.set_inband_fec(false);
 
     let ssrc: u32 = info.audio_ssrc.parse().unwrap_or(1111);
@@ -437,7 +438,7 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
         } else {
             for i in 0..1920 {
                 let s = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]) as f32;
-                pcm[i] = (s * vol).clamp(-32768.0, 32767.0) as i16;
+                pcm[i] = (s * vol).round().clamp(-32768.0, 32767.0) as i16;
             }
         }
         let len = match enc.encode(&pcm, &mut packet[12..]) {

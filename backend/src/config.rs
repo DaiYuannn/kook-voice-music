@@ -20,7 +20,7 @@ pub struct Config {
     pub voice_idle_leave_secs: u64,
     /// 可选访问口令；为空 = 不启用（朋友共享模式）
     pub access_token: Option<String>,
-    /// Opus 编码复杂度 0-10（默认 4；越小 CPU 越省，质量略降）
+    /// Opus 编码复杂度 0-10（默认 8；越高音质越好，32kbps 音乐建议 ≥6）
     pub opus_complexity: u32,
 }
 
@@ -46,7 +46,7 @@ impl Config {
                 .unwrap_or(FIVE_GIB),
             voice_idle_leave_secs: env("KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS", "300").parse().unwrap_or(300),
             access_token: opt("KOOK_MUSIC_ACCESS_TOKEN"),
-            opus_complexity: env("KOOK_MUSIC_OPUS_COMPLEXITY", "4").parse().unwrap_or(4).min(10),
+            opus_complexity: env("KOOK_MUSIC_OPUS_COMPLEXITY", "8").parse().unwrap_or(8).min(10),
         }
     }
 }

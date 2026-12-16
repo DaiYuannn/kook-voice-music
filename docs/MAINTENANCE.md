@@ -125,4 +125,4 @@ Toast 会写明原因（来自引擎 `notice`）：
 - **`搜歌 歌名`**：临时选歌卡 2 分钟有效、仅发起者可见、只能点一次；过期重新发指令。
 - **桌面 EXE（CrabBro）**：源码在 `desktop/`，Go 1.24+ 编译：`go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`。运行需指定服务器：`CrabBro.exe --server https://<站点>` 或环境变量 `CRABBRO_SERVER` 或 `%APPDATA%\CrabBro\config.json`。依赖系统 Edge/Chrome；未签名会有 SmartScreen 提示。
 - **缓存默认 5 GiB**：`KOOK_MUSIC_CACHE_MAX_BYTES=5368709120`；空闲离房仍会全部清空；同一曲并发只下一次（单键锁）。
-- **CPU 调节**：`KOOK_MUSIC_OPUS_COMPLEXITY`（默认 4，可 0–10；越小越省 CPU）；FFmpeg 固定单线程 `-threads 1`。
+- **CPU 调节**：`KOOK_MUSIC_OPUS_COMPLEXITY`（默认 8，可 0–10；偏低会在大动态音乐上出现刺耳毛刺）；FFmpeg 固定单线程 `-threads 1`。
