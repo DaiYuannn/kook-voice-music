@@ -37,3 +37,7 @@ Thumbs.db
 # --- WorkBuddy 记忆与日志 ---
 .workbuddy/
 *.log
+
+# 桌面端构建产物（走 GitHub Releases 分发）
+desktop/*.exe
+desktop/CrabBro-config.txt

@@ -1,0 +1,119 @@
+[
+  {
+    "color": "#1ED760",
+    "modules": [
+      {
+        "elements": [
+          {
+            "content": "●  已暂停    ·    频道音量 30%",
+            "type": "plain-text"
+          }
+        ],
+        "type": "context"
+      },
+      {
+        "accessory": {
+          "alt": "专辑封面",
+          "circle": false,
+          "size": "lg",
+          "src": "https://y.qq.com/music/photo_new/T002R300x300M000000MkMni19ClKG.jpg",
+          "type": "image"
+        },
+        "mode": "left",
+        "text": {
+          "content": "晴天\n周杰伦  ·  QQ音乐  ·  4:29  ·  阿夏 点播",
+          "type": "plain-text"
+        },
+        "type": "section"
+      },
+      {
+        "elements": [
+          {
+            "click": "return-val",
+            "text": {
+              "content": "继续",
+              "type": "plain-text"
+            },
+            "theme": "success",
+            "type": "button",
+            "value": "crab:7:play"
+          },
+          {
+            "click": "return-val",
+            "text": {
+              "content": "下一首",
+              "type": "plain-text"
+            },
+            "theme": "secondary",
+            "type": "button",
+            "value": "crab:7:skip"
+          },
+          {
+            "click": "return-val",
+            "text": {
+              "content": "音量 −5",
+              "type": "plain-text"
+            },
+            "theme": "secondary",
+            "type": "button",
+            "value": "crab:7:down"
+          },
+          {
+            "click": "return-val",
+            "text": {
+              "content": "音量 +5",
+              "type": "plain-text"
+            },
+            "theme": "secondary",
+            "type": "button",
+            "value": "crab:7:up"
+          }
+        ],
+        "type": "action-group"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "elements": [
+          {
+            "content": "接下来  ·  3 首",
+            "type": "plain-text"
+          }
+        ],
+        "type": "context"
+      },
+      {
+        "text": {
+          "content": "01    夏夜晚风   ·   伍佰\n02    七里香   ·   周杰伦\n03    海阔天空   ·   Beyond",
+          "type": "plain-text"
+        },
+        "type": "section"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "accessory": {
+          "click": "link",
+          "text": {
+            "content": "网页点歌",
+            "type": "plain-text"
+          },
+          "theme": "secondary",
+          "type": "button",
+          "value": "https://music.example.com/"
+        },
+        "mode": "right",
+        "text": {
+          "content": "搜歌 晴天  ·  选版本\n点歌 晴天  ·  直接播",
+          "type": "plain-text"
+        },
+        "type": "section"
+      }
+    ],
+    "size": "lg",
+    "theme": "success",
+    "type": "card"
+  }
+]

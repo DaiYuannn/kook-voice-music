@@ -1,0 +1,89 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>蟹Bro · 频道面板预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#242529;color:#efeff2;font:15px "Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{max-width:612px;margin:auto;padding:22px 18px;display:flex;gap:12px}
+svg{flex:none}article{flex:1;min-width:0}header{display:flex;gap:8px;align-items:center;height:26px;font-size:17px;font-weight:700}
+small{color:#43b7fc;font-weight:500;font-size:12px;background:#17394a;padding:0 5px;border-radius:4px}time{color:#96979c;font-size:13px;font-weight:400}
+section{background:#323338;border-left:4px solid #8274f2;border-radius:2px 15px 15px 2px;margin-top:9px;padding:15px 18px 16px}
+.context{font-size:13px;color:#b7b9c2;white-space:pre-wrap}.context:first-child{color:#9cd9bd}
+.header{font-weight:bold;font-size:23px;margin:8px 0 3px}
+.action-group{display:flex;flex-wrap:wrap;gap:8px;margin-top:17px}
+button,a{padding:0 14px;line-height:33px;border-radius:5px;background:#494b52;color:white;cursor:pointer;border:0;font-size:14px;text-decoration:none;font-family:inherit}
+button:hover,a:hover{filter:brightness(1.15)}.primary{background:#7166df}.success{background:#268661}
+.divider{border-top:1px solid #48494e;margin:17px 0 12px}
+.section{white-space:pre-wrap;line-height:1.95;margin-top:6px}
+.section:last-child{display:flex;align-items:center;justify-content:space-between;margin-top:15px;gap:6px;flex-wrap:wrap;font-size:13px;color:#c7c9d0}
+footer{margin-top:16px;color:#acadb5;font-size:12px}footer button{background:transparent;padding:0 6px;color:#bdb5ff;font-size:12px}
+@media(max-width:470px){main{padding:12px 8px;gap:6px}section{padding:12px 10px}button,a{padding:0 7px;font-size:12px}svg{width:32px}.action-group{gap:5px}}
+.picker .section{display:flex;justify-content:space-between;align-items:center;padding:13px 0;border-top:1px solid #48494e;margin-top:12px;font-size:14px;color:white;line-height:1.75}
+.picker button{flex:none}.picker .context{margin-bottom:18px}section:not(.picker) .header{font-size:25px}.picker .header{font-size:19px;margin-top:0}.picker .section:last-child{padding-bottom:0}
+footer{display:flex;align-items:center;gap:4px;flex-wrap:wrap}footer button{background:#34343c;padding:0 9px}#notice{color:#86d7b6;font-size:13px;margin-top:8px}
+@media(max-width:470px){.picker .section{font-size:12px}.picker .header{font-size:17px}.picker button{font-size:12px}.section:last-child{font-size:12px}}
+section{border-color:#1ed760;background:#2d3031}.context:first-child{color:#75e39e}.song{display:flex;align-items:center;gap:16px;margin:15px 0}.song img{height:90px;width:90px;border-radius:6px}.song b{font-size:22px}.meta{font-size:13px;color:#c6c8c9;line-height:1.8;margin-top:5px}.success,.primary{background:#24814b}button,a{border-radius:6px}footer button{color:#8ae3a9}
+@media(max-width:470px){.song img{height:70px;width:70px}.song{gap:10px}.meta{font-size:11px}}
+</style>
+<main><svg width="46" height="46" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="#6963cf"/><path d="M24 17V11" stroke="white" stroke-width="2"/><circle cx="24" cy="10" r="2" fill="white"/><rect x="8" y="16" width="32" height="21" rx="10" fill="white"/><rect x="13" y="22" width="22" height="10" rx="5" fill="#6963cf"/><g fill="white"><circle cx="20" cy="27" r="2"/><circle cx="28" cy="27" r="2"/></g></svg>
+<article><header>蟹Bro <small>机器人</small><time>今天 10:45</time></header><section></section><div id="notice"></div><footer>模拟频道　<button onclick="choose()">搜歌 晴天</button><button onclick="reset()">重置</button><button onclick="draw('idle')">空闲</button></footer></article></main>
+<script>
+const data= {"paused": [{"elements": [{"content": "●  已暂停    ·    频道音量 30%", "type": "plain-text"}], "type": "context"}, {"accessory": {"alt": "专辑封面", "circle": false, "size": "lg", "src": "https://y.qq.com/music/photo_new/T002R300x300M000000MkMni19ClKG.jpg", "type": "image"}, "mode": "left", "text": {"content": "晴天\n周杰伦  ·  QQ音乐  ·  4:29  ·  阿夏 点播", "type": "plain-text"}, "type": "section"}, {"elements": [{"click": "return-val", "text": {"content": "继续", "type": "plain-text"}, "theme": "success", "type": "button", "value": "crab:7:play"}, {"click": "return-val", "text": {"content": "下一首", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:skip"}, {"click": "return-val", "text": {"content": "音量 −5", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:down"}, {"click": "return-val", "text": {"content": "音量 +5", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:up"}], "type": "action-group"}, {"type": "divider"}, {"elements": [{"content": "接下来  ·  3 首", "type": "plain-text"}], "type": "context"}, {"text": {"content": "01    夏夜晚风   ·   伍佰\n02    七里香   ·   周杰伦\n03    海阔天空   ·   Beyond", "type": "plain-text"}, "type": "section"}, {"type": "divider"}, {"accessory": {"click": "link", "text": {"content": "网页点歌", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "https://music.example.com/"}, "mode": "right", "text": {"content": "搜歌 晴天  ·  选版本\n点歌 晴天  ·  直接播", "type": "plain-text"}, "type": "section"}], "idle": [{"elements": [{"content": "●  等待点歌    ·    频道音量 80%", "type": "plain-text"}], "type": "context"}, {"text": {"content": "想听什么？", "type": "plain-text"}, "type": "header"}, {"type": "divider"}, {"accessory": {"click": "link", "text": {"content": "网页点歌", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "https://music.example.com/"}, "mode": "right", "text": {"content": "搜歌 晴天  ·  选版本\n点歌 晴天  ·  直接播", "type": "plain-text"}, "type": "section"}], "picker": [{"text": {"content": "选一个版本 · 晴天", "type": "plain-text"}, "type": "header"}, {"elements": [{"content": "仅你可见   ·   2 分钟内任选一首", "type": "plain-text"}], "type": "context"}, {"accessory": {"click": "return-val", "text": {"content": "＋ 点歌", "type": "plain-text"}, "theme": "success", "type": "button", "value": "pick:demo:0"}, "mode": "right", "text": {"content": "晴天  ·  周杰伦\nQQ音乐  ·  4:29  ·  VIP", "type": "plain-text"}, "type": "section"}, {"accessory": {"click": "return-val", "text": {"content": "＋ 点歌", "type": "plain-text"}, "theme": "success", "type": "button", "value": "pick:demo:1"}, "mode": "right", "text": {"content": "晴天 (Live)  ·  周杰伦\n网易云  ·  4:45", "type": "plain-text"}, "type": "section"}, {"accessory": {"click": "return-val", "text": {"content": "＋ 点歌", "type": "plain-text"}, "theme": "success", "type": "button", "value": "pick:demo:2"}, "mode": "right", "text": {"content": "晴天 (伴奏)  ·  周杰伦\nQQ音乐  ·  4:30", "type": "plain-text"}, "type": "section"}], "playing": [{"elements": [{"content": "●  正在播放    ·    频道音量 30%", "type": "plain-text"}], "type": "context"}, {"accessory": {"alt": "专辑封面", "circle": false, "size": "lg", "src": "https://y.qq.com/music/photo_new/T002R300x300M000000MkMni19ClKG.jpg", "type": "image"}, "mode": "left", "text": {"content": "晴天\n周杰伦  ·  QQ音乐  ·  4:29  ·  阿夏 点播", "type": "plain-text"}, "type": "section"}, {"elements": [{"click": "return-val", "text": {"content": "暂停", "type": "plain-text"}, "theme": "success", "type": "button", "value": "crab:7:pause"}, {"click": "return-val", "text": {"content": "下一首", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:skip"}, {"click": "return-val", "text": {"content": "音量 −5", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:down"}, {"click": "return-val", "text": {"content": "音量 +5", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "crab:7:up"}], "type": "action-group"}, {"type": "divider"}, {"elements": [{"content": "接下来  ·  3 首", "type": "plain-text"}], "type": "context"}, {"text": {"content": "01    夏夜晚风   ·   伍佰\n02    七里香   ·   周杰伦\n03    海阔天空   ·   Beyond", "type": "plain-text"}, "type": "section"}, {"type": "divider"}, {"accessory": {"click": "link", "text": {"content": "网页点歌", "type": "plain-text"}, "theme": "secondary", "type": "button", "value": "https://music.example.com/"}, "mode": "right", "text": {"content": "搜歌 晴天  ·  选版本\n点歌 晴天  ·  直接播", "type": "plain-text"}, "type": "section"}]}
+let vol=30,queue,current,notice=""
+function reset(){notice='';vol=30;queue=[['晴天','周杰伦','4:29'],['七里香','周杰伦','4:59'],['夜曲','周杰伦','3:46'],['可爱女人','周杰伦','3:59']];draw('playing')}
+function draw(mode){current=mode;
+ const box=document.querySelector('section');box.className='';document.querySelector('#notice').textContent=notice;box.replaceChildren()
+ const add=(parent,tag,cls,label)=>{let e=document.createElement(tag);e.className=cls;e.textContent=label;parent.append(e);return e}
+ for(let [i,m] of data[mode].entries()){
+ let label=m.text?.content||''
+ if(m.type==='context')label=m.elements[0].content
+ if(i===0)label=label.replace('30%',vol+'%')
+ if(mode!=='idle'){
+ if(i===1)label=queue[0][0]
+ if(false)label=queue[0][1]+'  ·  '+(queue[0][3]||'QQ音乐')+'  ·  '+queue[0][2]+'  ·  阿夏 点播'
+ if(i===4)label='接下来  ·  '+(queue.length-1)+' 首'
+ if(i===5)label=queue.slice(1,4).map(([t,a],j)=>'0'+(j+1)+'    '+t+'   ·   '+a).join('\n')
+ if((i===4||i===5||i===6)&&queue.length===1)continue
+ }
+ let row=add(box,'div',m.type,label)
+ if(m.accessory?.type==='image'){
+ row.className='song';row.replaceChildren()
+ let [title,name,dur,source]=queue[0],id={'晴天':'000MkMni19ClKG','七里香':'003DFRzD192KKD','夜曲':'0024bjiL2aocxT','可爱女人':'000f01724fd7TH'}[title]
+ if(id){let im=new Image();im.referrerPolicy='no-referrer';im.src='https://y.qq.com/music/photo_new/T002R300x300M000'+id+'.jpg';im.onerror=()=>im.remove();row.append(im)}
+ let info=add(row,'div','','')
+ add(info,'b','',title);add(info,'div','meta',name+'  ·  '+(source||'QQ音乐')+'  ·  '+dur+'  ·  阿夏 点播')
+ }
+ if(m.accessory?.type==='button')add(row,'a','secondary',m.accessory.text.content).href=m.accessory.value
+ if(m.type==='action-group')for(let b of m.elements){
+ if((b.value.endsWith(':skip')&&queue.length===1)||(b.value.endsWith(':up')&&vol===100)||(b.value.endsWith(':down')&&vol===0))continue
+ add(row,'button',b.theme,b.text.content).onclick=()=>{
+ const op=b.value.split(':').pop()
+ if(op==='pause')mode='paused'
+ if(op==='play')mode='playing'
+ if(op==='skip'){queue.shift();mode=queue.length?'playing':'idle'}
+ if(op==='up'||op==='down')vol=Math.max(0,Math.min(100,vol+(op==='up'?5:-5)))
+ draw(mode)
+ }
+ }
+ }
+}
+function choose(){
+ notice='';document.querySelector('#notice').textContent=''
+ const box=document.querySelector('section')
+ box.className='picker';box.replaceChildren()
+ for(let m of data.picker){
+ let row=document.createElement('div');row.className=m.type
+ let span=document.createElement('span');span.textContent=m.text?.content||m.elements[0].content;row.append(span)
+ if(m.accessory){
+ let btn=document.createElement('button');btn.className='primary';btn.textContent='＋ 点歌';row.append(btn)
+ btn.onclick=()=>{
+ let [title,author]=span.textContent.split('\n')[0].split('  ·  ')
+ let [,source,dur]=span.textContent.match(/\n(.*?)  ·  (\d+:\d+)/)
+ if(current==='idle')queue=[]
+ queue.push([title,author,dur,source])
+ notice=(current==='idle'?'已提交播放 · ':'已加入队列 · ')+title
+ draw(current==='idle'?'playing':current)
+ }
+ }
+ box.append(row)
+ }
+}
+reset()
+</script></html>

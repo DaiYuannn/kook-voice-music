@@ -45,7 +45,7 @@ impl RepeatMode {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     pub id: String,
     pub source: String,
@@ -62,7 +62,7 @@ pub struct Track {
     pub created_at: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CurrentTrack {
     #[serde(flatten)]
     pub track: Track,
@@ -70,7 +70,7 @@ pub struct CurrentTrack {
     pub started_at_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
     pub revision: u64,
     pub current: Option<CurrentTrack>,
@@ -141,15 +141,23 @@ pub struct ResolvedMedia {
     pub created_at: i64,
 }
 
+// One immutable payload per revision, serialized lazily only for live WS clients.
+pub struct Change {
+    pub snap: Snapshot,
+    pub wire: std::sync::OnceLock<axum::extract::ws::Utf8Bytes>,
+}
+
 pub struct SharedState {
+    queue_dirty: AtomicBool,
     pub db: SqlitePool,
     pub cfg: Config,
     pub snap: Mutex<Snapshot>,
-    pub tx: broadcast::Sender<Snapshot>,
+    pub tx: broadcast::Sender<Arc<Change>>,
     pub sessions: RwLock<HashMap<String, Session>>,
     pub resolved: RwLock<HashMap<String, ResolvedMedia>>,
     /// 音频线程无锁读取：暂停态 / 音量（由 update() 与启动时同步）
     pub audio_paused: AtomicBool,
+    resumed: tokio::sync::Notify,
     pub audio_volume: AtomicU8,
 }
 
@@ -157,8 +165,9 @@ pub type AppState = Arc<SharedState>;
 
 impl SharedState {
     pub fn new(db: SqlitePool, cfg: Config) -> Self {
-        let (tx, _) = broadcast::channel(64);
+        let (tx, _) = broadcast::channel(8);
         Self {
+            queue_dirty: AtomicBool::new(false),
             db,
             cfg,
             snap: Mutex::new(Snapshot::default()),
@@ -166,13 +175,25 @@ impl SharedState {
             sessions: RwLock::new(HashMap::new()),
             resolved: RwLock::new(HashMap::new()),
             audio_paused: AtomicBool::new(true),
+            resumed: tokio::sync::Notify::new(),
             audio_volume: AtomicU8::new(80),
         }
     }
 
     pub fn sync_audio_atomics(&self, s: &Snapshot) {
-        self.audio_paused.store(s.paused, Ordering::Relaxed);
         self.audio_volume.store(s.volume, Ordering::Relaxed);
+        if self.audio_paused.swap(s.paused, Ordering::AcqRel) && !s.paused {
+            self.resumed.notify_waiters();
+        }
+    }
+
+    pub async fn wait_until_playing(&self) {
+        loop {
+            // Register before reading the flag so a simultaneous resume cannot be lost.
+            let signal = self.resumed.notified();
+            if !self.audio_paused.load(Ordering::Acquire) { return; }
+            signal.await;
+        }
     }
 
     /// 串行改状态 → 自增 revision → 落库 → 广播。所有写操作都要走这里。
@@ -180,19 +201,34 @@ impl SharedState {
     where
         F: FnOnce(&mut Snapshot),
     {
-        let mut guard = self.snap.lock().await;
-        f(&mut guard);
-        guard.revision += 1;
-        guard.server_time_ms = now_ms();
-        let snap = guard.clone();
-        drop(guard);
+        self.update_if(|_| true, f).await.expect("unconditional update")
+    }
 
-        if let Err(e) = persist_snapshot(&self.db, &snap).await {
-            tracing::error!(error = %e, "persist snapshot failed");
+    pub async fn update_if(&self, allow: impl FnOnce(&Snapshot) -> bool,
+                           f: impl FnOnce(&mut Snapshot)) -> Option<Snapshot> {
+        let mut guard = self.snap.lock().await;
+        if !allow(&guard) { return None; }
+        let mut snap = guard.clone();
+        f(&mut snap);
+        let dirty = self.queue_dirty.load(Ordering::Relaxed);
+        if snap == *guard && !dirty { return Some(snap); }
+        snap.revision += 1;
+        // Keep the old snapshot intact until the transaction completes.
+        // A cancelled or failed transaction forces a full repair on the next write.
+        self.queue_dirty.store(true, Ordering::Relaxed);
+        let old = (!dirty).then_some(guard.queue.as_slice());
+        match persist_snapshot(&self.db, &snap, old).await {
+            Ok(()) => self.queue_dirty.store(false, Ordering::Relaxed),
+            Err(e) => tracing::error!(error = %e, "persist snapshot failed"),
         }
+        snap.server_time_ms = now_ms();
         self.sync_audio_atomics(&snap);
-        let _ = self.tx.send(snap.clone());
-        snap
+        *guard = snap.clone();
+        if self.tx.receiver_count() > 0 {
+            let _ = self.tx.send(Arc::new(Change { snap: snap.clone(), wire: Default::default() }));
+        }
+        drop(guard);
+        Some(snap)
     }
 
     pub fn snapshot_of(&self, s: &Snapshot) -> Snapshot {
@@ -202,10 +238,15 @@ impl SharedState {
     }
 }
 
-async fn persist_snapshot(db: &SqlitePool, s: &Snapshot) -> anyhow::Result<()> {
+async fn persist_snapshot(db: &SqlitePool, s: &Snapshot, old: Option<&[Track]>) -> anyhow::Result<()> {
     let mut tx = db.begin().await?;
-    sqlx::query("DELETE FROM queue_items").execute(&mut *tx).await?;
-    for (i, t) in s.queue.iter().enumerate() {
+    // Preserve unchanged rows. Appending one track now inserts exactly one row.
+    let prefix = old.map_or(0, |q| q.iter().zip(&s.queue).take_while(|(a,b)| a==b).count());
+    if old.is_none_or(|q| q.len() > prefix) {
+        sqlx::query("DELETE FROM queue_items WHERE position >= ?")
+            .bind(prefix as i64).execute(&mut *tx).await?;
+    }
+    for (i, t) in s.queue.iter().enumerate().skip(prefix) {
         sqlx::query(
             "INSERT INTO queue_items (id, position, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -236,7 +277,7 @@ async fn persist_snapshot(db: &SqlitePool, s: &Snapshot) -> anyhow::Result<()> {
     )
     .bind(s.revision as i64)
     .bind(current_json)
-    .bind(s.position_ms)
+    .bind(s.current_position_ms())
     .bind(if s.paused { 1_i64 } else { 0_i64 })
     .bind(s.volume as i64)
     .bind(s.repeat_mode.as_str())
@@ -284,5 +325,59 @@ pub async fn record_history(db: &SqlitePool, t: &Track) {
     .await;
     if let Err(e) = r {
         tracing::warn!(error = %e, "insert history failed");
+    }
+}
+
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+    async fn setup() -> SharedState {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1)
+            .connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(include_str!("../migrations/0001_init.sql")).execute(&pool).await.unwrap();
+        SharedState::new(pool, Config::from_env())
+    }
+
+    fn track(id: &str) -> Track {
+        Track {id:id.into(), source:"local".into(), source_id:None, title:id.into(),
+            artist:None, album:None, cover_url:None, duration_ms:None, local_path:None,
+            stream_url:None, requested_by:"test".into(), broadcast_allowed:true, created_at:0}
+    }
+
+    #[tokio::test]
+    async fn append_reorder_remove_and_repair() {
+        let st=setup().await;
+        for id in ["a","b","c"] {st.update(|s|s.queue.push(track(id))).await;}
+        st.update(|s|s.queue.swap(1,2)).await;
+        st.update(|s|{s.queue.pop();}).await;
+        let load=||crate::db::load_snapshot(&st.db);
+        assert_eq!(load().await.unwrap().queue,vec![track("a"),track("c")]);
+        sqlx::query("CREATE TRIGGER fail BEFORE INSERT ON queue_items BEGIN SELECT RAISE(ABORT,'test'); END")
+            .execute(&st.db).await.unwrap();
+        st.update(|s|s.queue.push(track("d"))).await;
+        assert!(st.queue_dirty.load(Ordering::Relaxed));
+        sqlx::query("DROP TRIGGER fail").execute(&st.db).await.unwrap();
+        let fixed=st.update(|s|s.volume=50).await;
+        assert_eq!(load().await.unwrap().queue,fixed.queue);
+        assert!(!st.queue_dirty.load(Ordering::Relaxed));
+        st.update(|s|s.queue.clear()).await;
+        assert!(load().await.unwrap().queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_op_and_resume() {
+        let st=setup().await;
+        let mut rx=st.tx.subscribe();
+        assert_eq!(st.update(|s|s.paused=true).await.revision,0);
+        assert!(rx.try_recv().is_err());
+        let resumed=async {
+            tokio::task::yield_now().await;
+            st.update(|s|s.paused=false).await
+        };
+        let (_,s)=tokio::time::timeout(std::time::Duration::from_secs(2),async{
+            tokio::join!(st.wait_until_playing(),resumed)
+        }).await.unwrap();
+        assert_eq!(rx.recv().await.unwrap().snap,s);
+        st.wait_until_playing().await;
     }
 }

@@ -1,0 +1,80 @@
+[
+  {
+    "color": "#1ED760",
+    "modules": [
+      {
+        "text": {
+          "content": "选一个版本 · 晴天",
+          "type": "plain-text"
+        },
+        "type": "header"
+      },
+      {
+        "elements": [
+          {
+            "content": "仅你可见   ·   2 分钟内任选一首",
+            "type": "plain-text"
+          }
+        ],
+        "type": "context"
+      },
+      {
+        "accessory": {
+          "click": "return-val",
+          "text": {
+            "content": "＋ 点歌",
+            "type": "plain-text"
+          },
+          "theme": "success",
+          "type": "button",
+          "value": "pick:demo:0"
+        },
+        "mode": "right",
+        "text": {
+          "content": "晴天  ·  周杰伦\nQQ音乐  ·  4:29  ·  VIP",
+          "type": "plain-text"
+        },
+        "type": "section"
+      },
+      {
+        "accessory": {
+          "click": "return-val",
+          "text": {
+            "content": "＋ 点歌",
+            "type": "plain-text"
+          },
+          "theme": "success",
+          "type": "button",
+          "value": "pick:demo:1"
+        },
+        "mode": "right",
+        "text": {
+          "content": "晴天 (Live)  ·  周杰伦\n网易云  ·  4:45",
+          "type": "plain-text"
+        },
+        "type": "section"
+      },
+      {
+        "accessory": {
+          "click": "return-val",
+          "text": {
+            "content": "＋ 点歌",
+            "type": "plain-text"
+          },
+          "theme": "success",
+          "type": "button",
+          "value": "pick:demo:2"
+        },
+        "mode": "right",
+        "text": {
+          "content": "晴天 (伴奏)  ·  周杰伦\nQQ音乐  ·  4:30",
+          "type": "plain-text"
+        },
+        "type": "section"
+      }
+    ],
+    "size": "lg",
+    "theme": "success",
+    "type": "card"
+  }
+]

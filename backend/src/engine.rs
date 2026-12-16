@@ -85,18 +85,24 @@ async fn supervisor(st: AppState) {
         let g = st.snap.lock().await;
         st.snapshot_of(&g)
     };
+    let mut delivered = init.revision;
     let mut cur_key = String::new();
     apply(&st, &init, &mut cur_key).await;
     loop {
-        let snap = match rx.recv().await {
-            Ok(s) => s,
+        let change = match rx.recv().await {
+            Ok(ev) => ev,
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                let g = st.snap.lock().await;
-                st.snapshot_of(&g)
+                let snap = st.snap.lock().await.clone();
+                delivered = snap.revision;
+                apply(&st, &snap, &mut cur_key).await;
+                continue;
             }
             Err(_) => break,
         };
-        apply(&st, &snap, &mut cur_key).await;
+        if change.snap.revision <= delivered {continue;}
+        delivered = change.snap.revision;
+        let snap = &change.snap;
+        apply(&st, snap, &mut cur_key).await;
     }
 }
 
@@ -395,7 +401,7 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
 
     let mut buf = vec![0u8; 3840]; // 960 采样 × 2ch × 2byte
     let mut pcm = vec![0i16; 1920];
-    let mut out = vec![0u8; 4000];
+    let mut packet = vec![0u8; 4012]; // RTP header followed by Opus output
     let mut ticker = tokio::time::interval(Duration::from_millis(20));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;
@@ -407,8 +413,8 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     let mut eof = false;
     loop {
         // 暂停：停止读/发（不丢已解码帧；FFmpeg 管道反压自然阻塞）
-        while st.audio_paused.load(Ordering::Relaxed) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        if st.audio_paused.load(Ordering::Acquire) {
+            st.wait_until_playing().await;
         }
         match stdout.read_exact(&mut buf).await {
             Ok(_) => {}
@@ -431,21 +437,19 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
                 pcm[i] = (s * vol).clamp(-32768.0, 32767.0) as i16;
             }
         }
-        let len = match enc.encode(&pcm, &mut out) {
+        let len = match enc.encode(&pcm, &mut packet[12..]) {
             Ok(n) => n,
             Err(e) => {
                 tracing::warn!(error = %e, "opus encode failed");
                 continue;
             }
         };
-        let mut pkt = Vec::with_capacity(12 + len);
-        pkt.push(0x80); // V=2, P=0, X=0, CC=0
-        pkt.push(if first { 0x80 | pt } else { pt }); // marker on first packet
-        pkt.extend_from_slice(&seq.to_be_bytes());
-        pkt.extend_from_slice(&ts.to_be_bytes());
-        pkt.extend_from_slice(&ssrc.to_be_bytes());
-        pkt.extend_from_slice(&out[..len]);
-        match sock.send_to(&pkt, &target).await {
+        packet[0] = 0x80;
+        packet[1] = if first {0x80 | pt} else {pt};
+        packet[2..4].copy_from_slice(&seq.to_be_bytes());
+        packet[4..8].copy_from_slice(&ts.to_be_bytes());
+        packet[8..12].copy_from_slice(&ssrc.to_be_bytes());
+        match sock.send_to(&packet[..12+len], &target).await {
             Ok(_) => {
                 PACKETS_SENT.fetch_add(1, Ordering::Relaxed);
             }

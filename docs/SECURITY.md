@@ -7,7 +7,7 @@
 如果你准备把站点开到公网，至少做下面之一：
 
 - 在反向代理层加访问控制：Cloudflare Access、nginx `auth_basic`、IP 白名单、或只放行内网/Tailnet；
-- 或者恢复登录校验：`backend/src/api.rs` 的 `require_admin()` 改回 cookie 校验，并在数据库 `users` 插入 argon2 口令哈希（`db::hash_password` 可复用，`/api/v1/auth/login` 接口保留着）。
+- 或者设置 `KOOK_MUSIC_ACCESS_TOKEN=<口令>` 开启访问口令：除 `/api/v1/health` 外的 API 与 `/ws` 都需要口令（网页首次打开会弹输入框）；改动后重启服务。桌面端如需口令请使用网页或自行在 Go 代理里加 `X-Access-Token`。
 - 给 `/api` 加限流（例如在 nginx 层 `limit_req_zone`），防止有人刷接口/刷缓存磁盘。
 
 其它暴露面：
@@ -15,6 +15,7 @@
 - `/ws` 无鉴权，只读推送（快照），不接收命令，风险低；但会持续占用连接，注意 `LimitNOFILE`。
 - `POST /api/v1/cache/evict` 可清空缓存与磁盘文件（仅限缓存目录内），无鉴权时任何人都能触发重新下载，浪费带宽。
 - `/api/v1/accounts/*/cookie` 写入的 Cookie 只被服务器使用；接口不回显 Cookie 内容。
+- 开启 `KOOK_MUSIC_ACCESS_TOKEN` 后，`/api/v1/health`（纯状态）仍免口令；`/api/v1/stats` 需要口令。
 
 ## 2. 凭证与数据在服务器上的存放
 

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api, ApiError } from './api'
+import { api, ApiError, getAccessToken, setAccessToken } from './api'
 import type { HistoryItem, ResolvedMedia, SearchItem, Snapshot, Track } from './types'
 
 export const usePlayerStore = defineStore('player', () => {
@@ -13,6 +13,8 @@ export const usePlayerStore = defineStore('player', () => {
   const skew = ref(0)
   const lastNotice = ref('')
   const recent = ref<HistoryItem[]>([])
+  /** 服务端启用访问口令且未通过校验时为 true */
+  const needToken = ref(false)
   let historyTimer: number | undefined
 
   /** 最近播放列表（来自 /history；曲目开始/切歌/播完时自动刷新） */
@@ -45,7 +47,9 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function applySnapshot(s: Snapshot) {
-    if (!s) return
+    if (!s || (snapshot.value && s.revision < snapshot.value.revision)) return
+    const previous = snapshot.value
+    const changedSong = previous && s.current && previous.current?.id !== s.current.id
     snapshot.value = s
     if (s.server_time_ms) skew.value = s.server_time_ms - Date.now()
     if (s.notice) {
@@ -56,7 +60,7 @@ export const usePlayerStore = defineStore('player', () => {
     } else {
       lastNotice.value = ''
     }
-    scheduleHistory()
+    if (changedSong) scheduleHistory()
   }
 
   function serverNow(): number {
@@ -66,48 +70,84 @@ export const usePlayerStore = defineStore('player', () => {
   async function refresh() {
     try {
       applySnapshot(await api.getState())
+      needToken.value = false
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        needToken.value = true
+        return
+      }
       notify((e as Error).message || '获取状态失败', 'err')
     }
   }
 
-  async function fetchMe() {
+  /** 提交访问口令：正确则继续连 WS，错误返回 false */
+  async function submitToken(token: string): Promise<boolean> {
+    setAccessToken(token)
     try {
-      const r = await api.me()
-      authed.value = !!r.authenticated
-      username.value = r.username || ''
-    } catch {
-      authed.value = false
+      const s = await api.getState()
+      applySnapshot(s)
+      needToken.value = false
+      connectWs()
+      void refreshHistory()
+      return true
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        needToken.value = true
+        return false
+      }
+      notify((e as Error).message || '网络异常', 'err')
+      return false
     }
   }
 
+  let watchdog: number | undefined
+  let backoff = 1500
+  function reconnect() {
+    wsStatus.value = 'offline'
+    window.clearTimeout(retryTimer)
+    retryTimer = window.setTimeout(connectWs, backoff)
+    backoff = Math.min(15000, backoff * 2)
+  }
   function connectWs() {
+    window.clearTimeout(retryTimer)
+    window.clearTimeout(watchdog)
+    if (needToken.value) return
     try {
       ws?.close()
     } catch {}
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     wsStatus.value = 'connecting'
+    const token = getAccessToken()
     try {
-      ws = new WebSocket(`${proto}://${location.host}/ws`)
+      ws = new WebSocket(`${proto}://${location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`)
     } catch {
-      wsStatus.value = 'offline'
+      reconnect()
       return
     }
-    ws.onopen = () => {
-      wsStatus.value = 'online'
-    }
+    const socket = ws
+    let beats = false
+    watchdog = window.setTimeout(() => socket.close(), 6000)
     ws.onmessage = (ev) => {
+      if (socket !== ws) return
       try {
         const m = JSON.parse(ev.data)
-        if ((m.type === 'hello' || m.type === 'state') && m.data) applySnapshot(m.data)
+        if (m.heartbeat_ms) beats = true
+        window.clearTimeout(watchdog)
+        if (beats) watchdog = window.setTimeout(() => socket.close(), 55000)
+        if ((m.type === 'hello' || m.type === 'state') && m.data) {
+          wsStatus.value = 'online'
+          backoff = 1500
+          applySnapshot(m.data)
+        }
       } catch {}
     }
     ws.onclose = () => {
-      wsStatus.value = 'offline'
-      window.clearTimeout(retryTimer)
-      retryTimer = window.setTimeout(connectWs, 1500)
+      if (socket !== ws) return
+      window.clearTimeout(watchdog)
+      reconnect()
     }
     ws.onerror = () => {
+      if (socket !== ws) return
       try {
         ws?.close()
       } catch {}
@@ -115,9 +155,18 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function init() {
-    // 朋友共享模式：无需登录，直接拉状态 + 历史 + 连实时通道
-    await Promise.all([refresh(), refreshHistory()])
     connectWs()
+    void refreshHistory()
+    window.addEventListener('online', connectWs)
+    let pending = false
+    async function fallback() {
+      if (pending || wsStatus.value === 'online') return
+      pending = true
+      try { await refresh() } finally { pending = false }
+    }
+    window.addEventListener('focus', fallback)
+    window.setTimeout(fallback, 1000)
+    window.setInterval(fallback, 3000)
   }
 
   async function run<T>(p: Promise<T>, okMsg?: string): Promise<T | undefined> {
@@ -126,9 +175,9 @@ export const usePlayerStore = defineStore('player', () => {
       if (okMsg) notify(okMsg)
       return r
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) await refresh()
       if (e instanceof ApiError && e.status === 401) {
-        authed.value = false
-        notify('请先登录管理员账号', 'err')
+        needToken.value = true
       } else {
         notify((e as Error).message || '操作失败', 'err')
       }
@@ -136,33 +185,18 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function login(password: string): Promise<boolean> {
-    try {
-      const r = await api.login(password)
-      authed.value = true
-      username.value = r.username
-      notify('已登录')
-      await refresh()
-      return true
-    } catch (e) {
-      notify((e as Error).message || '登录失败', 'err')
-      return false
-    }
-  }
-
-  async function logout() {
-    try {
-      await api.logout()
-    } catch {}
-    authed.value = false
-    username.value = ''
-    notify('已退出登录')
-  }
-
+  const searchCache = new Map<string, { expires: number, items: SearchItem[] }>()
   async function search(q: string): Promise<SearchItem[]> {
+    const cached = searchCache.get(q)
+    if (cached && cached.expires > Date.now()) return cached.items
     const r = await run(api.search(q))
     if (!r) return []
     if (r.warnings && r.warnings.length) notify(r.warnings.join('；'), 'err')
+    if (r.items.length && !r.warnings?.length) {
+      searchCache.delete(q)
+      if (searchCache.size >= 12) searchCache.delete(searchCache.keys().next().value!)
+      searchCache.set(q, { expires: Date.now() + 60_000, items: r.items })
+    }
     return r.items
   }
 
@@ -181,9 +215,8 @@ export const usePlayerStore = defineStore('player', () => {
     if (!s) return
     applySnapshot(s)
     if (!s.current) {
-      const p = await run(api.play())
-      if (p) applySnapshot(p)
-      notify('已开始播放')
+      const p = await run(api.play(s.revision))
+      if (p) { applySnapshot(p); notify('已开始播放') }
     } else {
       notify('已加入队列')
     }
@@ -217,9 +250,8 @@ export const usePlayerStore = defineStore('player', () => {
     applySnapshot(s)
     if (!s.current) {
       // 空闲时直接开播
-      const p = await run(api.play())
-      if (p) applySnapshot(p)
-      notify('已开始播放')
+      const p = await run(api.play(s.revision))
+      if (p) { applySnapshot(p); notify('已开始播放') }
     } else {
       notify('已加入队列')
     }
@@ -242,24 +274,24 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function play() {
-    const s = await run(api.play())
+    const s = await run(api.play(snapshot.value?.revision))
     if (s) applySnapshot(s)
   }
   async function pause() {
-    const s = await run(api.pause())
+    const s = await run(api.pause(snapshot.value?.revision))
     if (s) applySnapshot(s)
   }
   async function skip() {
-    const s = await run(api.skip())
+    const s = await run(api.skip(snapshot.value?.revision))
     if (s) applySnapshot(s)
   }
   async function stop() {
-    const s = await run(api.stop())
+    const s = await run(api.stop(snapshot.value?.revision))
     if (s) applySnapshot(s)
   }
 
-  async function seek(ms: number) {
-    const s = await run(api.seek(Math.round(ms)))
+  async function seek(ms: number, revision = snapshot.value?.revision) {
+    const s = await run(api.seek(Math.round(ms),revision))
     if (s) applySnapshot(s)
   }
 
@@ -268,7 +300,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function commitVolume(v: number) {
-    const s = await run(api.volume(v))
+    const s = await run(api.volume(v,snapshot.value?.revision))
     if (s) applySnapshot(s)
   }
 
@@ -285,12 +317,6 @@ export const usePlayerStore = defineStore('player', () => {
     if (s) applySnapshot(s)
   }
 
-  async function rescan() {
-    const r = await run(api.rescan())
-    if (r) notify(`本地库已扫描：${r.count} 首`)
-    return r
-  }
-
   async function history(limit = 30): Promise<HistoryItem[]> {
     try {
       return (await api.history(limit)).items
@@ -302,6 +328,7 @@ export const usePlayerStore = defineStore('player', () => {
   return {
     snapshot,
     recent,
+    needToken,
     authed,
     username,
     wsStatus,
@@ -312,9 +339,7 @@ export const usePlayerStore = defineStore('player', () => {
     init,
     refresh,
     refreshHistory,
-    fetchMe,
-    login,
-    logout,
+    submitToken,
     search,
     addTrack,
     replayHistory,
@@ -332,7 +357,6 @@ export const usePlayerStore = defineStore('player', () => {
     commitVolume,
     cycleRepeat,
     toggleShuffle,
-    rescan,
     history,
   }
 })

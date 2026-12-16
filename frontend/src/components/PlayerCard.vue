@@ -27,6 +27,7 @@ const positionMs = computed(() => {
 const durationMs = computed(() => cur.value?.duration_ms ?? 0)
 const seekable = computed(() => durationMs.value > 1000)
 const barEl = ref<HTMLElement | null>(null)
+let seekRevision: number | undefined
 const dragging = ref(false)
 const dragPos = ref<number | null>(null)
 const shownMs = computed(() => (dragPos.value !== null ? dragPos.value : positionMs.value))
@@ -45,6 +46,7 @@ function posFromEvent(e: PointerEvent): number {
 }
 function onBarDown(e: PointerEvent) {
   if (!seekable.value || !cur.value) return
+  seekRevision = snap.value?.revision
   dragging.value = true
   dragPos.value = posFromEvent(e)
   ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
@@ -58,7 +60,7 @@ function onBarUp(e: PointerEvent) {
   const target = dragPos.value ?? posFromEvent(e)
   dragging.value = false
   dragPos.value = null
-  store.seek(target)
+  store.seek(target,seekRevision)
 }
 
 const repeatLabel = computed(

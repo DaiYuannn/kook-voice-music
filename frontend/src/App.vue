@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { usePlayerStore } from './store'
 import PlayerCard from './components/PlayerCard.vue'
 import SearchPanel from './components/SearchPanel.vue'
@@ -8,10 +8,44 @@ import AccountBar from './components/AccountBar.vue'
 
 const store = usePlayerStore()
 onMounted(() => store.init())
+
+// 可选访问口令（服务端配置 KOOK_MUSIC_ACCESS_TOKEN 时启用）
+const tokenInput = ref('')
+const tokenErr = ref('')
+const checking = ref(false)
+async function submitToken() {
+  if (!tokenInput.value.trim() || checking.value) return
+  checking.value = true
+  tokenErr.value = ''
+  const ok = await store.submitToken(tokenInput.value)
+  checking.value = false
+  if (ok) tokenInput.value = ''
+  else tokenErr.value = '口令不正确，请重试'
+}
 </script>
 
 <template>
   <div class="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
+    <div v-if="store.needToken" class="fixed inset-0 z-[100] grid place-items-center bg-[#070b16]/95 p-4">
+      <div class="w-full max-w-xs rounded-2xl border border-white/10 bg-[#101830] p-6 text-center shadow-2xl">
+        <div class="text-sm font-semibold">需要访问口令</div>
+        <p class="mt-1 text-xs text-slate-400">这个点歌台开启了访问保护，输入口令后进入</p>
+        <input
+          v-model="tokenInput"
+          type="password"
+          placeholder="访问口令"
+          class="mt-4 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm outline-none focus:border-indigo-400"
+          @keyup.enter="submitToken"
+        />
+        <p v-if="tokenErr" class="mt-2 text-xs text-red-300">{{ tokenErr }}</p>
+        <button
+          class="mt-3 w-full rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+          :disabled="checking || !tokenInput.trim()"
+          @click="submitToken"
+        >{{ checking ? '验证中…' : '进入' }}</button>
+      </div>
+    </div>
+
     <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1020]/80 backdrop-blur">
       <div class="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-3 px-4">
         <div class="flex items-center gap-2">

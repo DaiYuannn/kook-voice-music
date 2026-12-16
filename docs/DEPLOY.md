@@ -21,8 +21,8 @@ curl -fsSL https://rsproxy.cn/rustup-init.sh | sh -s -- -y --default-toolchain s
 ```bash
 sudo useradd --system --home-dir /var/lib/kook-music --shell /usr/sbin/nologin kookmusic
 sudo mkdir -p /opt/kook-music/bin /opt/kook-music/web/dist /etc/kook-music \
-  /var/lib/kook-music/cache /srv/kook-music/library /var/backups/kook-music/database
-sudo chown -R kookmusic:kookmusic /var/lib/kook-music /opt/kook-music /srv/kook-music /var/backups/kook-music
+  /var/lib/kook-music/cache /var/backups/kook-music/database
+sudo chown -R kookmusic:kookmusic /var/lib/kook-music /opt/kook-music /var/backups/kook-music
 sudo chown root:kookmusic /etc/kook-music && sudo chmod 750 /etc/kook-music
 ```
 
@@ -51,7 +51,6 @@ sudo cp -r dist/. /opt/kook-music/web/dist/ && sudo chown -R kookmusic:kookmusic
 #   SITE_URL=https://music.example.com      # 可选，用于前端发布后自检
 bash tools/deploy-backend.sh    # 打包 backend/src → 服务器编译 → 安装 → 重启 → 健康检查
 bash tools/deploy-frontend.sh   # 本地 npm run build → 上传整目录替换 dist
-bash tools/upload-music.sh      # 可选：本地 music/ 上传到 /srv/kook-music/library 并重启触发扫描
 ```
 
 脚本需要本地免密 SSH，且远端账号带免密 sudo。
@@ -66,7 +65,10 @@ KOOK_GUILD_ID=服务器id（可留空）
 KOOK_VOICE_CHANNEL_ID=语音频道id
 KOOK_TEXT_CHANNEL_ID=默认文字频道id（可留空）
 # KOOK_ADMIN_IDS=用户id1,用户id2     # 留空=所有人可切歌/暂停/停止/音量
-# KOOK_MUSIC_CACHE_MAX_BYTES=10737418240   # 默认 10GiB
+# KOOK_MUSIC_CACHE_MAX_BYTES=5368709120   # 默认 5GiB
+# KOOK_MUSIC_ACCESS_TOKEN=可选访问口令      # 不设=朋友共享开放模式
+# KOOK_MUSIC_PANEL_CHANNEL_ID=频道id       # KOOK 面板卡片限定频道
+# KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS=300     # 空闲多久自动离房（秒），0=永不
 ```
 
 > 修改后 `sudo systemctl restart kook-music`。Token 相当于机器人账号密码，不要提交到仓库或贴在聊天里；泄露后到开发者中心重置。
@@ -176,3 +178,15 @@ Caddy 亦可（`reverse_proxy 127.0.0.1:8787`，注意保留 `/ws` 的 Upgrade �
 - 前端任意旧 dist 可直接覆盖（`no-cache` 头保证立即生效）。
 - 反向代理改动前脚本会留 `nginx.conf.bak-<时间>`，`docker exec <container> nginx -s reload` 回滚。
 - 数据库 schema 变更多为 `CREATE TABLE IF NOT EXISTS` 的增量 DDL，旧库可直接启动。
+
+
+## 9. 桌面端（可选）
+
+`desktop/` 为 Windows 桌面遥控器源码（Go 1.24+，不依赖 WebView2 SDK，使用系统 Edge/Chrome）：
+
+```bash
+cd desktop
+go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .
+```
+
+运行需指定服务器地址：`CrabBro.exe --server https://music.example.com`，或环境变量 `CRABBRO_SERVER`，或 `%APPDATA%\CrabBro\config.json`。可选用 `-ldflags "-X main.defaultSite=https://music.example.com"` 写入默认值。

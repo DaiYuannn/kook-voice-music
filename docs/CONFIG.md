@@ -9,10 +9,12 @@
 | `KOOK_MUSIC_PORT` | `8787` | 监听端口（绑 `127.0.0.1` 以及 `172.20.0.1`、`172.19.0.1`，后两者不存在时跳过并 warn，用于容器化 nginx 反代） |
 | `KOOK_MUSIC_WEB_ROOT` | `/opt/kook-music/web/dist` | 前端构建产物目录（静态兜底 + SPA 回退 `index.html`） |
 | `KOOK_MUSIC_DB` | `/var/lib/kook-music/music.db` | SQLite 文件路径；其所在目录也用于 `cookies/` |
-| `KOOK_MUSIC_LIBRARY` | `/srv/kook-music/library` | 本地曲库目录（legacy；启动时扫描，`/library/rescan` 重扫） |
-| `KOOK_MUSIC_YTDLP` | `/opt/kook-music/bin/yt-dlp` | legacy 配置项（当前解析走原生 API，不调用 yt-dlp） |
 | `KOOK_MUSIC_CACHE_DIR` | `/var/lib/kook-music/cache` | 媒体缓存根目录；实际文件在 `cache/media/` |
-| `KOOK_MUSIC_CACHE_MAX_BYTES` | `10737418240`（10 GiB） | 缓存上限字节数，超出按最久未播淘汰；`0` 表示不淘汰 |
+| `KOOK_MUSIC_CACHE_MAX_BYTES` | `5368709120`（5 GiB） | 缓存上限字节数，超出按最久未播淘汰；`0` 表示不淘汰（空闲离房时总会清空） |
+| `KOOK_MUSIC_ACCESS_TOKEN` | 空 | 可选访问口令；设置后除 `/api/v1/health` 外的 `/api/*` 与 `/ws` 都需要口令。空 = 关闭（朋友共享） |
+| `KOOK_MUSIC_PANEL_CHANNEL_ID` | 空 | KOOK 控制卡片允许使用的文字频道 id；空 = 任意频道可用 |
+| `KOOK_MUSIC_PANEL_MESSAGE_ID` | 空 | 可选：重启后复用原面板消息 id（需同时配置 PANEL_CHANNEL_ID） |
+| `KOOK_MUSIC_PUBLIC_URL` | 空 | KOOK 控制卡片「网页点歌」按钮跳转地址（如 `https://music.example.com/`）；空则不显示该按钮 |
 | `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS` | `300` | 空闲（无歌在播/暂停）多少秒后自动 `voice/leave` 并清空媒体缓存（只保留队列歌曲）；`0` = 不自动离开（留在频道，每 45s `keep-alive` 保活） |
 | `KOOK_MUSIC_FFMPEG` | `ffmpeg` | FFmpeg 可执行文件（需带 libopus 编码器、能解码 mp3/aac/m4a/flac 等） |
 | `KOOK_BOT_TOKEN` | 空 | KOOK 机器人 Token（**必填**，否则 Gateway 不启动） |
@@ -21,7 +23,6 @@
 | `KOOK_TEXT_CHANNEL_ID` | 空 | 默认文字频道 id（当前回复按事件 `target_id`，仅配置留存） |
 | `KOOK_ADMIN_IDS` | 空 | 逗号分隔的 KOOK 用户 id；空=所有成员可切歌/暂停/停止/音量 |
 | `RUST_LOG` | `kook_music=info,tower_http=warn` | tracing 过滤串 |
-| `KOOK_MUSIC_ADMIN_PASSWORD` | 空 | **legacy**：仅在 `users` 为空时用于引导管理员；当前已不使用 |
 
 ## 2. 运行目录
 
@@ -33,8 +34,7 @@
 | `/etc/systemd/system/kook-music.service` | 644 | systemd 单元 |
 | `/var/lib/kook-music/music.db`（+`-wal`/`-shm`） | kookmusic 644 | SQLite 数据库 |
 | `/var/lib/kook-music/cookies/{netease,qq}.json` | kookmusic 600（目录 700） | 音乐账号 Cookie |
-| `/var/lib/kook-music/cache/media/` | kookmusic | 在线音源缓存（10 GiB LRU） |
-| `/srv/kook-music/library/` | kookmusic | 本地曲库（legacy） |
+| `/var/lib/kook-music/cache/media/` | kookmusic | 在线音源缓存（5 GiB LRU；空闲离房即清空） |
 | `/var/backups/kook-music/database/` | kookmusic | 备份目录（建议 cron 存放 `music-YYYYMMDD.db`） |
 
 ## 3. systemd 资源限制（示例，按机器规格调整）
@@ -70,8 +70,7 @@ ReadWritePaths=/var/lib/kook-music /var/backups/kook-music
 | `queue_items` | `id, position, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at` | 待播队列（每次状态更新全量重写） |
 | `play_history` | `id, track_id, title, artist, source, source_id, album, cover_url, duration_ms, by, played_at` | 播放历史（含重播信息）；旧库启动时自动 `ALTER TABLE` 补列 |
 | `media_cache` | `id (source:id), path, size, cached_at, last_played_at` | 缓存索引 + LRU；索引 `last_played_at` |
-| `local_files` | `id, path(unique), title, artist, album, duration_ms, size, mtime, ext` | 本地曲库索引（legacy） |
-| `users` | `username, password_hash, role, created_at` | 遗留登录（当前空表、未启用） |
+| `users` / `local_files` | — | 历史遗留表，服务不再读写（保留以兼容旧库，可手动 DROP） |
 | `settings` | `key, value` | 预留，未使用 |
 
 SQLite 参数：`journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_timeout=5s`，连接池 4。

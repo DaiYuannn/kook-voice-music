@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 use crate::core;
-use crate::library;
 use crate::resolver;
 use crate::state::{now_ms, AppState, RepeatMode, Session};
 
@@ -33,63 +32,57 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn cookie_token(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|s| s.split(';'))
-        .find_map(|kv| {
-            let kv = kv.trim();
-            let (k, v) = match kv.split_once('=') {
-                Some((k, v)) => (k, v),
-                None => return None,
-            };
-            if k == "km_session" && !v.is_empty() {
-                Some(v.to_string())
-            } else {
-                None
-            }
-        })
-}
-
 fn require_admin(_st: &AppState, _headers: &HeaderMap) -> Result<Session, ApiError> {
     // 朋友共享模式：不再要求登录，写操作直接放行（原 cookie 会话校验保留在下方函数里，需要时恢复）。
     Ok(Session { username: "friend".into(), role: "open".into(), created_at: now_ms() })
 }
 
-fn is_https(headers: &HeaderMap) -> bool {
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.eq_ignore_ascii_case("https"))
-        .unwrap_or(false)
-}
-
-fn json_response(v: Value, headers: HeaderMap) -> Response {
-    (headers, Json(v)).into_response()
-}
-
 // ---------------------------------------------------------------- health / state
 
+/// 探活：纯内存读取（不做任何 DB / 磁盘 IO），供反代/监控高频调用。
 pub async fn health(State(st): State<AppState>) -> Json<Value> {
-    let local: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM local_files")
-        .fetch_one(&st.db)
-        .await
-        .unwrap_or(-1);
-    let snap = { let g = st.snap.lock().await; g.clone() };
+    let (queue_len, has_current, paused, revision) = {
+        let g = st.snap.lock().await;
+        (g.queue.len(), g.current.is_some(), g.paused, g.revision)
+    };
+    let bot = crate::kook::status_snapshot().await;
+    let eng = crate::engine::status_snapshot().await;
     Json(json!({
         "status": "ok",
         "service": "kook-music",
         "version": env!("CARGO_PKG_VERSION"),
-        "local_tracks": local,
-        "queue_len": snap.queue.len(),
-        "has_current": snap.current.is_some(),
-        "paused": snap.paused,
-        "revision": snap.revision,
+        "queue_len": queue_len,
+        "has_current": has_current,
+        "paused": paused,
+        "revision": revision,
+        "kook_bot": {
+            "connected": bot.get("connected").and_then(|v| v.as_bool()).unwrap_or(false),
+        },
+        "engine": {
+            "streaming": eng.get("streaming").and_then(|v| v.as_bool()).unwrap_or(false),
+        },
+        "server_time_ms": now_ms(),
+    }))
+}
+
+/// 诊断/运维：缓存与引擎细节（低频调用；不做周期轮询）。
+pub async fn stats(State(st): State<AppState>) -> Json<Value> {
+    let (queue_len, has_current, revision) = {
+        let g = st.snap.lock().await;
+        (g.queue.len(), g.current.is_some(), g.revision)
+    };
+    Json(json!({
+        "service": "kook-music",
+        "version": env!("CARGO_PKG_VERSION"),
+        "queue_len": queue_len,
+        "has_current": has_current,
+        "revision": revision,
+        "cache": crate::cache::stats(&st).await,
+        "cache_max_bytes": st.cfg.cache_max_bytes,
+        "voice_idle_leave_secs": st.cfg.voice_idle_leave_secs,
+        "access_token_enabled": st.cfg.access_token.is_some(),
         "kook_bot": crate::kook::status_snapshot().await,
         "engine": crate::engine::status_snapshot().await,
-        "cache": crate::cache::stats(&st).await,
         "server_time_ms": now_ms(),
     }))
 }
@@ -97,62 +90,6 @@ pub async fn health(State(st): State<AppState>) -> Json<Value> {
 pub async fn get_state(State(st): State<AppState>) -> Json<Value> {
     let g = st.snap.lock().await;
     Json(serde_json::to_value(st.snapshot_of(&g)).unwrap_or_else(|_| json!({})))
-}
-
-// ---------------------------------------------------------------- auth
-
-#[derive(Deserialize)]
-pub struct LoginBody { pub password: String }
-
-pub async fn login(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<LoginBody>,
-) -> Result<Response, ApiError> {
-    let row = sqlx::query("SELECT username, password_hash, role FROM users WHERE username='admin'")
-        .fetch_optional(&st.db)
-        .await
-        .map_err(|e| ApiError::internal(format!("db: {e}")))?
-        .ok_or_else(|| ApiError::forbidden("尚未配置管理员（需在 secrets.env 设置 KOOK_MUSIC_ADMIN_PASSWORD 后重启）"))?;
-    let hash: String = row.get("password_hash");
-    if !crate::db::verify_password(&body.password, &hash) {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "密码错误"));
-    }
-    let token = resolver::random_token(40);
-    {
-        let mut map = st.sessions.write().unwrap();
-        map.insert(
-            token.clone(),
-            Session { username: "admin".into(), role: "admin".into(), created_at: now_ms() },
-        );
-    }
-    let secure = if is_https(&headers) { "; Secure" } else { "" };
-    let cookie = format!("km_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800{secure}");
-    let mut out = HeaderMap::new();
-    out.insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
-    Ok(json_response(json!({ "ok": true, "username": "admin", "role": "admin" }), out))
-}
-
-pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(tok) = cookie_token(&headers) {
-        st.sessions.write().unwrap().remove(&tok);
-    }
-    let secure = if is_https(&headers) { "; Secure" } else { "" };
-    let mut out = HeaderMap::new();
-    out.insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&format!("km_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}")).unwrap(),
-    );
-    json_response(json!({ "ok": true }), out)
-}
-
-pub async fn me(State(st): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let tok = cookie_token(&headers);
-    let sess = tok.and_then(|t| st.sessions.read().unwrap().get(&t).cloned());
-    match sess {
-        Some(s) => Json(json!({ "authenticated": true, "username": s.username, "role": s.role })),
-        None => Json(json!({ "authenticated": false })),
-    }
 }
 
 // ---------------------------------------------------------------- search / resolve
@@ -193,7 +130,8 @@ pub async fn url_resolve(State(st): State<AppState>, Json(body): Json<UrlBody>) 
 
 #[derive(Deserialize)]
 pub struct QueueAddBody {
-    pub local_id: Option<String>,
+    #[serde(default)]
+    pub autoplay: bool,
     pub token: Option<String>,
     pub requested_by: Option<String>,
     // 在线搜索结果直接点歌（netease / qq_music / bilibili）
@@ -213,13 +151,7 @@ pub async fn queue_add(
 ) -> Result<Json<Value>, ApiError> {
     let sess = require_admin(&st, &headers)?;
     let by = body.requested_by.unwrap_or_else(|| format!("web:{}", sess.username));
-    let track = if let Some(lid) = body.local_id {
-        let f = library::get(&st.db, &lid)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?
-            .ok_or_else(|| ApiError::not_found("本地曲目不存在（可能已被重新扫描移除）"))?;
-        core::track_from_local(&f, &by)
-    } else if let Some(tok) = body.token {
+    let track = if let Some(tok) = body.token {
         let media = st
             .resolved
             .read()
@@ -250,9 +182,9 @@ pub async fn queue_add(
         };
         core::track_from_search(&item, &by)
     } else {
-        return Err(ApiError::bad("需要 local_id / token / 在线曲目信息"));
+        return Err(ApiError::bad("需要 token 或 在线曲目信息"));
     };
-    let snap = core::add_track(&st, track).await;
+    let snap = if body.autoplay {core::enqueue(&st,track).await} else {core::add_track(&st,track).await};
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
 
@@ -268,13 +200,7 @@ pub async fn queue_reorder(
     Json(body): Json<ReorderBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    if let Some(rev) = body.revision {
-        let g = st.snap.lock().await;
-        if g.revision != rev {
-            return Err(ApiError::new(StatusCode::CONFLICT, "队列已被更新，请刷新后重试"));
-        }
-    }
-    let snap = core::reorder(&st, &body.ids).await;
+    let snap = core::reorder_at(&st, &body.ids,body.revision).await.ok_or_else(conflict)?;
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
 
@@ -299,24 +225,34 @@ pub async fn queue_clear(
 
 // ---------------------------------------------------------------- player
 
+fn expected(h: &HeaderMap) -> Result<Option<u64>,ApiError> {
+    h.get("x-player-revision").map(|v|v.to_str().ok().and_then(|v|v.parse().ok())
+        .ok_or_else(||ApiError::bad("无效的播放版本"))).transpose()
+}
+fn conflict() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "其他人已更新播放状态，请确认后再操作")
+}
+
 pub async fn player_play(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    Ok(Json(serde_json::to_value(core::play(&st).await).unwrap_or_default()))
+    Ok(Json(serde_json::to_value(core::play_at(&st, expected(&headers)?).await.ok_or_else(conflict)?).unwrap_or_default()))
 }
 
 pub async fn player_pause(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    Ok(Json(serde_json::to_value(core::pause(&st).await).unwrap_or_default()))
+    Ok(Json(serde_json::to_value(core::pause_at(&st, expected(&headers)?).await.ok_or_else(conflict)?).unwrap_or_default()))
 }
 
 pub async fn player_skip(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    Ok(Json(serde_json::to_value(core::skip(&st).await).unwrap_or_default()))
+    let rev=expected(&headers)?;
+    let s=core::skip_when(&st,|s|rev.is_none_or(|r|s.revision==r)).await.ok_or_else(conflict)?;
+    Ok(Json(serde_json::to_value(s).unwrap_or_default()))
 }
 
 pub async fn player_stop(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    Ok(Json(serde_json::to_value(core::stop(&st).await).unwrap_or_default()))
+    Ok(Json(serde_json::to_value(core::stop_at(&st, expected(&headers)?).await.ok_or_else(conflict)?).unwrap_or_default()))
 }
 
 #[derive(Deserialize)]
@@ -328,7 +264,7 @@ pub async fn player_seek(
     Json(body): Json<SeekBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    let snap = core::seek(&st, body.position_ms).await;
+    let snap = core::seek_at(&st, body.position_ms, expected(&headers)?).await.ok_or_else(conflict)?;
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
 
@@ -347,7 +283,7 @@ pub async fn player_volume(
     Json(body): Json<VolumeBody>,
 ) -> Result<Json<Value>, ApiError> {
     require_admin(&st, &headers)?;
-    Ok(Json(serde_json::to_value(core::set_volume(&st, body.value).await).unwrap_or_default()))
+    Ok(Json(serde_json::to_value(core::set_volume_at(&st, body.value, expected(&headers)?).await.ok_or_else(conflict)?).unwrap_or_default()))
 }
 
 #[derive(Deserialize)]
@@ -366,7 +302,7 @@ pub async fn player_mode(
     Ok(Json(serde_json::to_value(core::set_mode(&st, repeat, body.shuffle).await).unwrap_or_default()))
 }
 
-// ---------------------------------------------------------------- history / library
+// ---------------------------------------------------------------- history / cache
 
 #[derive(Deserialize)]
 pub struct HistoryQuery { pub limit: Option<i64> }
@@ -399,18 +335,9 @@ pub async fn history(State(st): State<AppState>, Query(q): Query<HistoryQuery>) 
     Ok(Json(json!({ "items": items })))
 }
 
-pub async fn library_rescan(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
-    require_admin(&st, &headers)?;
-    let dir = st.cfg.library_dir.clone();
-    let count = library::scan(st.db.clone(), dir.clone())
-        .await
-        .map_err(|e| ApiError::internal(format!("scan: {e}")))?;
-    Ok(Json(json!({ "ok": true, "dir": dir.to_string_lossy(), "count": count })))
-}
-
 #[derive(Deserialize)]
 pub struct CacheEvictBody {
-    /// 不传=按配置上限（10GiB）；传了=按指定字节上限淘汰（测试/运维用）
+    /// 不传=按配置上限（默认 5GiB）；传了=按指定字节上限淘汰（测试/运维用）
     pub max_bytes: Option<i64>,
 }
 

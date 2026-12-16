@@ -30,7 +30,7 @@
 │  └──────────────┘   └───────┬─────────────────────┘                     │
 │                             │ 命中缓存 / 未命中下载                        │
 │  ┌──────────────────────────▼─────────────────────┐                     │
-│  │ cache.rs（LRU 10GiB）  cache/media/*.m4a|mp3    │                     │
+│  │ cache.rs（LRU 5GiB）   cache/media/*.m4a|mp3    │                     │
 │  └──────────────────────────┬─────────────────────┘                     │
 │                             │ 取流（带 Cookie）                            │
 │  ┌──────────────────────────▼─────────────────────┐                     │
@@ -52,19 +52,20 @@
 
 | 文件 | 职责 | 关键点 |
 | --- | --- | --- |
-| `main.rs` | 初始化日志、配置、DB、恢复快照；启动 KOOK Gateway、音频 supervisor、缓存 sweep；绑定监听；组装 Axum 路由；静态文件兜底；优雅退出 | 监听 `127.0.0.1:port` + 可选内网/网桥地址（`172.20.0.1`、`172.19.0.1`，用于容器化反代访问宿主）；全部响应加 `Cache-Control: no-cache` |
+| `main.rs` | 初始化日志、配置、DB、恢复快照；启动 KOOK Gateway、音频 supervisor、缓存 sweep；绑定监听；组装 Axum 路由；静态文件兜底；优雅退出 | 监听 `127.0.0.1:port` + 可选网桥地址；中间件：`/assets/*` 强缓存 immutable，其余 `no-cache`；可选访问口令（`access_guard`，豁免 `/api/v1/health` 与静态） |
 | `config.rs` | 读取环境变量 | 见 CONFIG.md；无配置文件 |
 | `state.rs` | `Snapshot / Track / CurrentTrack / Session / ResolvedMedia` 数据结构；`SharedState`（`tokio::Mutex<Snapshot>` + `broadcast::Sender<Snapshot>` + 会话表 + 解析缓存）；`update()` 串行改状态并落库、广播；原子变量 `audio_paused/audio_volume` 供音频线程无锁读取 | 每次 `update()` 都会 `revision += 1`；失败持久化只记日志不阻断广播 |
-| `core.rs` | 状态迁移：`add_track / reorder / delete_item / clear_queue / play / pause / skip / skip_if_current / stop / seek / set_volume / set_mode`；各来源 Track 构造器；`source_label` | HTTP、KOOK 指令、引擎自动切歌**都只通过 core**，避免状态分叉；历史记录用独立 `tokio::spawn`，避免任务被 abort 时丢失 |
-| `api.rs` | REST 处理器 + 错误类型 `ApiError` | 返回值统一 JSON；错误 `{"error":"..."}`；写接口在「朋友共享模式」下不再校验 cookie（`require_admin` 恒返回 friend） |
-| `ws.rs` | `/ws`：先订阅再取快照发 `hello`，随后每条广播发 `state`；处理 Ping/Close/Lagged | 客户端只收不发命令（命令走 REST） |
+| `core.rs` | 状态迁移：`add_track / enqueue / reorder / delete_item / clear_queue / play / pause / skip / skip_if_current / stop / seek / set_volume / set_mode`（带 `_at`/`update_if` 版本条件的同名封装）；各来源 Track 构造器；`source_label` | HTTP、KOOK 指令、引擎自动切歌**都只通过 core**，避免状态分叉；历史记录用独立 `tokio::spawn`，避免任务被 abort 时丢失 |
+| `api.rs` | REST 处理器 + 错误类型 `ApiError`；`/health` 纯内存，`/stats` 诊断 | 写接口支持 `X-Player-Revision`（`core::*_at`/`update_if`），冲突 409；错误 `{"error":"..."}` |
+| `ws.rs` | `/ws`：先订阅再取快照发 `hello`，随后每条广播发 `state`（`heartbeat_ms:20000`），每 20s 发 `{"type":"beat"}`；处理 Ping/Close/Lagged | 广播负载 `Arc<Change>` 预编码一次共享；支持 `?token=` 访问口令 |
 | `engine.rs` | 音频引擎（详见 §3） | `supervisor` 按「曲目实例键 = `track.id:started_at`」切换任务；`ensure_voice` 重试 3 次并处理 2.6s 离开冷却；唯一 UDP socket 存在会话内；45s `keep-alive` 仅在空闲/暂停时发 |
-| `cache.rs` | 下载缓存 `ensure_media(kind,id)`、命中刷新 `last_played_at`、`enforce_limit`（按最久未播淘汰）、启动清理 `.part` 与孤儿文件、`stats()` | key=`{source}:{id}`；文件名 `{source}-{sanitized}.{ext}`；单文件上限 500MB；下载后先写 `.{...}.part` 再 rename |
+| `cache.rs` | 下载缓存 `ensure_media(kind,id)`、命中刷新 `last_played_at`、`enforce_limit`（默认 5 GiB，按最久未播淘汰）、`purge_all`（空闲离房清空）、启动清理、`stats()` | key=`{source}:{id}`；文件名 `{source}-{sanitized}.{ext}`；单文件上限 500MB；下载后先写 `.{...}.part` 再 rename |
 | `resolver.rs` | 三类平台：B站（公开 API+buvid 指纹）、网易云（web 搜索 + player/url）、QQ音乐（musicu 搜索+smartbox 回退、vkey 取流）；`search_all` 并发聚合 | 全部带 UA/Referer/Cookie；不抓 HTML；超时 12~15s；取流异常返回中文原因给引擎写 notice |
 | `accounts.rs` | 二维码登录与 Cookie 管理：网易云 QR（unikey/login/poll 803）、QQ QR（ptqrshow/hash33/ptqrlogin）、Cookie 导入、状态、登出 | QR 会话内存态（10 分钟 GC）；Cookie 存 `cookies/{netease,qq}.json`（0600） |
-| `kook.rs` | Gateway WebSocket（30s 心跳、`s=0/1/3/5`）、事件过滤与指令解析、`message/create` 回复、语音 REST（join/leave/keep-alive） | 状态 `KookStatus` 暴露给 `/health`；忽略 bot 自己的消息；`KOOK_ADMIN_IDS` 控制管理指令 |
-| `library.rs` | 本地音乐目录扫描与搜索（legacy，保留兼容；UI 已不展示） | 递归 mp3/flac/wav/ogg/opus/m4a/aac；按 `歌手 - 歌名` 猜元数据 |
-| `db.rs` | SQLite 初始化（WAL/NORMAL/外键/busy_timeout=5s）、执行幂等 DDL、argon2 工具、legacy 管理员引导、`load_snapshot` | 表 `settings/users` 为 legacy；业务表见 CONFIG.md |
+| `kook.rs` | Gateway WebSocket（30s 心跳、`s=0/1/3/5`）、`message_btn_click` 卡片回调、指令（含 `面板`/`搜歌`）、`message/create`、语音 REST |
+| `kook/panel.rs` | KOOK 原生控制卡片：更新同一条消息（约 700ms 合并刷新），按钮操作（暂停/继续/下一首/音量±） |
+| `kook/picker.rs` | `搜歌` 候选卡片：最多 4 条、仅发起者可见、2 分钟有效、一次性令牌 | 状态 `KookStatus` 暴露给 `/health`；忽略 bot 自己的消息；`KOOK_ADMIN_IDS` 控制管理指令 |
+| `db.rs` | SQLite 初始化（WAL/NORMAL/外键/busy_timeout=5s）、执行幂等 DDL、历史表列升级与去重、`load_snapshot` | 表 `settings/users/local_files` 为遗留（不再读写）；业务表见 CONFIG.md |
 | `migrations/0001_init.sql` | 幂等建表 + 默认 playback_state 行 | 每次启动 `raw_sql` 执行 |
 
 ## 3. 音频引擎（最需要小心的一块）
@@ -182,3 +183,11 @@ key 不变（仅 paused / volume / queue 变化）→ 什么也不做：
 - 队列投票/权限：`kook.rs` 已有 `admin` 判定，可换成 KOOK 角色或投票模块。
 - 歌词/均衡器/多 Bot：单进程内加模块即可；多 Bot 需要把 `engine`/`kook` 的全局静态改为按实例持有（当前是进程级静态：`VOICE/PLAYTASK/QR/FINGERPRINT`）。
 - 持久化升级：`playback_state` 与 `queue_items` 可平滑迁到 PostgreSQL；SQLx 已抽象连接池。
+
+
+## 10. 客户端与访问口令（v0.4）
+
+- **网页**：`frontend/src/store.ts` 带版本号发写请求（`X-Player-Revision`），WS 心跳看门狗 55s；`needToken` 时显示口令输入框，口令存 `localStorage.km_access_token`，REST 走 `X-Access-Token`、WS 走 `?token=`。
+- **桌面 EXE（`desktop/`）**：Go 单文件在 `127.0.0.1` 随机端口起本地反代（随机路径前缀 + 同源/CSP 检查），用 Edge/Chrome 应用窗口打开内嵌页面；服务器地址解析顺序 `--server` > `CRABBRO_SERVER` > `%APPDATA%\CrabBro\config.json` > 编译期 `-ldflags -X main.defaultSite=`；全部渲染/交互/缓存均在本机。
+- **访问口令**：`main.rs::access_guard` 中间件，默认关闭；开启后 `/api/*`（除 health）与 `/ws` 校验 `X-Access-Token` / `?token=` / Cookie `km_access`。
+- **反代注意**：`/ws` 保留 Upgrade，`X-Player-Revision`、`X-Access-Token` 头需透传（nginx 默认透传自定义头）。

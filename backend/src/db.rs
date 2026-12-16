@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::Argon2;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
 
@@ -67,50 +65,6 @@ async fn ensure_history_columns(pool: &SqlitePool) -> anyhow::Result<()> {
             sqlx::query(&format!("ALTER TABLE play_history ADD COLUMN {col} {ty}"))
                 .execute(pool)
                 .await?;
-        }
-    }
-    Ok(())
-}
-
-pub fn hash_password(pw: &str) -> anyhow::Result<String> {
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(pw.as_bytes(), &salt)
-        .map_err(|e| anyhow::anyhow!("hash error: {e}"))?;
-    Ok(hash.to_string())
-}
-
-pub fn verify_password(pw: &str, hash: &str) -> bool {
-    match PasswordHash::new(hash) {
-        Ok(parsed) => Argon2::default()
-            .verify_password(pw.as_bytes(), &parsed)
-            .is_ok(),
-        Err(_) => false,
-    }
-}
-
-/// 首次启动：若 users 为空且给了 KOOK_MUSIC_ADMIN_PASSWORD，则建 admin。
-pub async fn ensure_admin(pool: &SqlitePool, password: Option<&str>) -> anyhow::Result<()> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-        .fetch_one(pool)
-        .await?;
-    if n > 0 {
-        return Ok(());
-    }
-    match password {
-        Some(pw) if pw.len() >= 8 => {
-            let hash = hash_password(pw)?;
-            sqlx::query("INSERT INTO users (username, password_hash, role, created_at) VALUES ('admin', ?, 'admin', ?)")
-                .bind(hash)
-                .bind(crate::state::now_ms())
-                .execute(pool)
-                .await?;
-            tracing::info!("bootstrap admin user created from KOOK_MUSIC_ADMIN_PASSWORD");
-        }
-        _ => {
-            tracing::warn!(
-                "no users and KOOK_MUSIC_ADMIN_PASSWORD missing/short (<8): admin login disabled until configured"
-            );
         }
     }
     Ok(())

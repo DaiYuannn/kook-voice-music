@@ -18,9 +18,10 @@
 | B 站点歌 | 视频链接 / `b23.tv` 短链 / `BV` 号 → 标题、UP 主、封面、时长 → 仅取最高码率音频流 |
 | 音乐账号 | 网易云 / QQ 音乐 **扫码登录**；云端 IP 被风控时支持 **粘贴浏览器 Cookie 导入**；Cookie 只存在服务器本机 |
 | 音频引擎 | FFmpeg 解码为 PCM → Rust 音量增益 → libopus 编码（码率取 KOOK `voice/join` 返回值，关 VBR）→ 20ms RTP → 单 UDP socket 直发 KOOK 媒体服务器 |
-| 缓存 | `{source}:{id}` 键，下载到本地后播放；默认 10 GiB，超出按「最久未播」淘汰；命中刷新最近播放时间 |
+| 缓存 | `{source}:{id}` 键，下载到本地后播放；默认 **5 GiB**，超出按「最久未播」淘汰；命中刷新最近播放时间；空闲离房/手动结束即清空 |
 | KOOK 机器人 | Gateway WebSocket（重连 / 心跳 / `sn`）；文本频道指令：`点歌`、`队列`、`切歌`、`暂停`、`继续`、`停止`、`音量`、`帮助` |
 | 历史留存 | 播完/切歌后曲目进入「最近播放」列表（最近 30 首，不随播完消失）；**点条目可再播一次**；每首曲目开始时记录一次，不重复 |
+| 访问保护（可选） | 配置 `KOOK_MUSIC_ACCESS_TOKEN` 后，除 `/api/v1/health` 外的 API 与 `/ws` 需要口令（Header `X-Access-Token` / WS `?token=` / Cookie `km_access`）；网页会弹口令框。默认关闭 |
 | 空闲自动退房 | 无歌在播/暂停超过 **5 分钟**（`KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS`，默认 300）→ 自动 `voice/leave` 并清空已下载的媒体缓存；**队列歌曲与正在播放的歌（放回队首）都保留**，下次打开直接在列表里继续拉取 |
 | 失败兜底 | 某首歌取流失败（会员/无版权/风控）→ 页面提示原因 → 自动跳到队列下一首 |
 
@@ -38,7 +39,7 @@ kook-music（单个 Rust 进程，systemd 托管）
   ├─ core 状态机（唯一的写入口，revision 乐观锁）
   ├─ 在线解析：B站 view+playurl、网易云 search/player/url、QQ musicu/smartbox
   ├─ 账号 Cookie：/var/lib/kook-music/cookies/{netease,qq}.json
-  ├─ 媒体缓存：cache/media/（10GiB LRU）
+  ├─ 媒体缓存：cache/media/（5GiB LRU）
   ├─ 音频引擎：FFmpeg → PCM 48k stereo → 增益 → libopus → RTP/UDP
   └─ KOOK：Gateway WebSocket 指令 + voice/join、keep-alive、leave、message/create
         │
@@ -50,7 +51,7 @@ kook-music（单个 Rust 进程，systemd 托管）
 
 ## 技术栈
 
-- 后端：Rust（edition 2021）+ Tokio + Axum 0.8 + Tower-HTTP + Serde + Reqwest(rustls) + tokio-tungstenite + SQLx(SQLite WAL) + opus(libopus) + argon2（遗留的登录模块）
+- 后端：Rust（edition 2021）+ Tokio + Axum 0.8 + Tower-HTTP + Serde + Reqwest(rustls) + tokio-tungstenite + SQLx(SQLite WAL) + opus(libopus)
 - 前端：Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS v4 + qrcode
 - 运行时：FFmpeg（解码）、libopus（编码）、systemd、nginx（或 Caddy 等价反代）、SQLite
 - 不依赖：Redis / Docker（服务本身）/ 云数据库 / 对象存储
@@ -72,13 +73,16 @@ backend/                Rust 服务
     cache.rs            媒体缓存与 LRU 淘汰
     resolver.rs         B站/网易云/QQ 解析、搜索、取流
     accounts.rs         扫码登录 / Cookie 导入与管理
-    library.rs          本地曲库扫描（legacy，已不在 UI 展示）
     kook.rs             KOOK Gateway、指令、语音 REST
+    kook/panel.rs       KOOK 控制卡片（状态面板）
+    kook/picker.rs      频道内「搜歌」候选选择
     db.rs               SQLite 初始化、迁移、快照读写
 frontend/               Vue 3 网页台
-deploy/                 systemd、nginx vhost 模板、vhost 补丁脚本
+desktop/                Windows 桌面遥控器（Go 启动器 + 内嵌页面，需自行配置服务器地址）
+tests/                  隔离环境多端同步测试（sync.py / load_check.py）
+deploy/                 systemd、nginx vhost 模板、vhost 补丁脚本、secrets.env.example
 tools/                  部署与测试脚本（读取 .env.deploy 里的 HOST/KEY）
-docs/                   本文档目录
+docs/                   本文档目录（panel/ 为 KOOK 卡片设计资料）
 ```
 
 ## 快速开始（开发）
@@ -133,7 +137,7 @@ npm run build                          # 产物 frontend/dist
 - 云服务器 IP 扫码登录常被风控：网易云返回 `8821`、QQ 音乐 `ptqrlogin` 返回 `403`。用「粘贴 Cookie」导入最稳。
 - 无登录时网易云 `fee=1/4` 的 VIP 歌曲不可播（页面标 VIP）；QQ 音乐会员曲 `purl` 为空。登录后按账号权益播放。
 - 单机器人同一时间只能加入一个语音房间、一路推流（KOOK 平台限制）。
-- 已移除本地曲库 UI 与管理员登录墙；仍保留 `library`、`auth` 代码用于兼容/后续扩展。
+- 已移除本地曲库与旧管理员登录；默认无鉴权（朋友共享），可选用 `KOOK_MUSIC_ACCESS_TOKEN` 给公网实例加访问口令。
 - 无多租户、无计费、无限流（面向可信小圈子，详见 SECURITY）。
 
 ## 许可

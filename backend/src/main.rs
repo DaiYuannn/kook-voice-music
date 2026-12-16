@@ -6,7 +6,6 @@ mod core;
 mod db;
 mod engine;
 mod kook;
-mod library;
 mod resolver;
 mod state;
 mod ws;
@@ -15,11 +14,13 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::http::{header, HeaderValue};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
-use axum::Router;
+use axum::{Json, Router};
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::info;
 
 use crate::config::Config;
@@ -36,7 +37,6 @@ async fn main() -> anyhow::Result<()> {
 
     let cfg = Config::from_env();
     let pool = db::init(&cfg).await?;
-    db::ensure_admin(&pool, cfg.admin_password.as_deref()).await?;
     let snap = db::load_snapshot(&pool).await?;
 
     let state: AppState = Arc::new(SharedState::new(pool.clone(), cfg.clone()));
@@ -52,17 +52,6 @@ async fn main() -> anyhow::Result<()> {
     {
         let st = state.clone();
         tokio::spawn(async move { cache::startup_sweep(&st).await });
-    }
-
-    // 启动后台扫描本地音乐库（不阻塞监听）
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            match library::scan(st.db.clone(), st.cfg.library_dir.clone()).await {
-                Ok(n) => info!(count = n, dir = %st.cfg.library_dir.display(), "library scan done"),
-                Err(e) => tracing::warn!(error = %e, "library scan failed"),
-            }
-        });
     }
 
     let port = cfg.port;
@@ -116,9 +105,7 @@ fn build_router(state: AppState) -> Router {
 
     let api_routes = Router::new()
         .route("/v1/state", get(api::get_state))
-        .route("/v1/auth/login", post(api::login))
-        .route("/v1/auth/logout", post(api::logout))
-        .route("/v1/auth/me", get(api::me))
+        .route("/v1/stats", get(api::stats))
         .route("/v1/search", get(api::search))
         .route("/v1/url/resolve", post(api::url_resolve))
         .route("/v1/queue", post(api::queue_add).delete(api::queue_clear))
@@ -133,7 +120,6 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/player/volume", put(api::player_volume))
         .route("/v1/player/mode", put(api::player_mode))
         .route("/v1/history", get(api::history))
-        .route("/v1/library/rescan", post(api::library_rescan))
         .route("/v1/cache/evict", post(api::cache_evict))
         .route("/v1/accounts", get(accounts::status))
         .route("/v1/accounts/{provider}/qr", post(accounts::start_qr))
@@ -147,12 +133,72 @@ fn build_router(state: AppState) -> Router {
         .nest("/api", api_routes)
         .route("/ws", get(ws::ws_handler))
         .fallback_service(static_service)
-        .with_state(state)
-        // 静态 index.html 与所有响应禁用缓存强校验，避免前端发版后浏览器加载旧 JS
-        .layer(SetResponseHeaderLayer::if_not_present(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-cache, must-revalidate"),
-        ))
+        .with_state(state.clone())
+        .layer(middleware::from_fn(cache_headers))
+        .layer(middleware::from_fn_with_state(state, access_guard))
+}
+
+/// 缓存策略：hash 静态资源强缓存（重复访问 0 服务器流量），其余（HTML/API/WS）no-cache。
+async fn cache_headers(req: Request, next: Next) -> Response {
+    let is_asset = req.uri().path().starts_with("/assets/");
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if is_asset {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache, must-revalidate"
+        }),
+    );
+    resp
+}
+
+/// 可选访问口令：配置 KOOK_MUSIC_ACCESS_TOKEN 后，除 /api/v1/health 外的 API 与 /ws 需要口令。
+/// 口令可放在 X-Access-Token 请求头、?token= 查询参数（WS 用）或 Cookie km_access。
+async fn access_guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let Some(expected) = st.cfg.access_token.as_deref() else {
+        return next.run(req).await;
+    };
+    let path = req.uri().path().to_string();
+    let protected = (path.starts_with("/api/") && path != "/api/v1/health") || path == "/ws";
+    if protected {
+        let from_header = req
+            .headers()
+            .get("x-access-token")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let from_query = req
+            .uri()
+            .query()
+            .and_then(|q| {
+                q.split('&')
+                    .filter_map(|kv| kv.split_once('='))
+                    .find(|(k, _)| *k == "token")
+                    .map(|(_, v)| v.to_string())
+            });
+        let from_cookie = req
+            .headers()
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|c| {
+                c.split(';')
+                    .filter_map(|kv| kv.trim().split_once('='))
+                    .find(|(k, _)| *k == "km_access")
+                    .map(|(_, v)| v.to_string())
+            });
+        let ok = [from_header, from_query, from_cookie]
+            .into_iter()
+            .flatten()
+            .any(|t| t == expected);
+        if !ok {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": "需要访问口令" })),
+            )
+                .into_response();
+        }
+    }
+    next.run(req).await
 }
 
 async fn api_not_found() -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {

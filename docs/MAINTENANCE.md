@@ -116,3 +116,12 @@ Toast 会写明原因（来自引擎 `notice`）：
 - 日志标志：`voice idle timeout: leaving channel & purging cache (queue kept) idle_secs=...`、`media cache purged (idle end) files=...`。
 - 调整：`KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS=600`（10 分钟）或 `0`（永不自动离开，留在频道用 45s keep-alive 维持）；改完重启服务。
 - 手动提前结束：`POST /api/v1/player/leave-voice`（仅当无歌播放中或已暂停时可用），同样保留队列并清缓存。
+
+
+## 8. 访问口令 / 面板 / 桌面端（v0.4）
+
+- **访问口令**：`KOOK_MUSIC_ACCESS_TOKEN`（secrets.env），默认不设=开放；设置后网页弹口令框，监控探活 `/api/v1/health` 仍免口令。忘记口令直接删掉该行重启。
+- **KOOK 面板卡片**：`KOOK_MUSIC_PANEL_CHANNEL_ID` 限定可用频道（建议在「点歌」频道（`KOOK_MUSIC_PANEL_CHANNEL_ID`））；频道里发 `面板` 或 `遥控器`。收不到卡片/按钮没反应：确认 Bot 有发消息权限、卡片消息能力可用、日志无 `KOOK 回复失败`；`journalctl` 关键字 `KOOK 控制面板已就绪`、`面板同步失败`。重复发 `面板` 会更新/复用同一条消息；旧消息被手动删除后重发一次即可。
+- **`搜歌 歌名`**：临时选歌卡 2 分钟有效、仅发起者可见、只能点一次；过期重新发指令。
+- **桌面 EXE（CrabBro）**：源码在 `desktop/`，Go 1.24+ 编译：`go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`。运行需指定服务器：`CrabBro.exe --server https://<站点>` 或环境变量 `CRABBRO_SERVER` 或 `%APPDATA%\CrabBro\config.json`。依赖系统 Edge/Chrome；未签名会有 SmartScreen 提示。
+- **缓存默认 5 GiB**：`KOOK_MUSIC_CACHE_MAX_BYTES=5368709120`；空闲离房仍会全部清空。

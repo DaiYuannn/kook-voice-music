@@ -13,6 +13,9 @@ use crate::core;
 use crate::resolver;
 use crate::state::{now_ms, AppState};
 
+mod panel;
+mod picker;
+
 const API_BASE: &str = "https://www.kookapp.cn/api/v3";
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -165,6 +168,7 @@ pub async fn send_message(cfg: &Config, channel_id: &str, content: &str) -> Resu
 // ------------------------------------------------------------------ gateway
 
 pub fn spawn_gateway(st: AppState) {
+    panel::start(st.clone());
     tokio::spawn(async move { gateway_forever(st).await });
 }
 
@@ -316,7 +320,15 @@ async fn reply(st: &AppState, channel_id: &str, text: &str) {
 }
 
 async fn handle_event(st: &AppState, d: &Value) {
-    // 只处理服务器频道的文本消息事件
+    if d["type"] == 255 && d["extra"]["type"] == "message_btn_click" {
+        let body = &d["extra"]["body"];
+        if s_of(body, "value").starts_with("pick:") {
+            picker::choose(st, body).await;
+        } else {
+            panel::click(st, body).await;
+        }
+        return;
+    }
     let ctype = d.get("channel_type").and_then(|x| x.as_str()).unwrap_or("");
     let mtype = d.get("type").and_then(|x| x.as_i64()).unwrap_or(0);
     if ctype != "GROUP" || (mtype != 1 && mtype != 9) {
@@ -355,6 +367,18 @@ async fn handle_event(st: &AppState, d: &Value) {
     let admin = st.cfg.admin_ids.is_empty()
         || st.cfg.admin_ids.iter().any(|x| x == &author_id);
 
+    if let Some(query) = text.strip_prefix("搜歌") {
+        if !author_id.is_empty() {
+            let st = st.clone();
+            let q: String = query.trim().chars().take(80).collect();
+            tokio::spawn(async move { picker::search(&st, target, author_id, author_name, q).await; });
+        }
+        return;
+    }
+    if matches!(text.as_str(), "面板" | "遥控器" | "点歌") {
+        panel::show(st, &target).await;
+        return;
+    }
     if let Some(rest) = text.strip_prefix("点歌") {
         let arg = rest.trim().trim_start_matches(['：', ':', ' ', '\u{3000}']);
         if arg.is_empty() {
@@ -386,12 +410,12 @@ async fn handle_event(st: &AppState, d: &Value) {
             let title = track.title.clone();
             let artist = track.artist.clone();
             let src = track.source.clone();
-            core::add_track(st, track).await;
-            let idle = { let g = st.snap.lock().await; g.current.is_none() };
+            let id = track.id.clone();
+            let s = core::enqueue(st,track).await;
+            let idle=s.current.as_ref().is_some_and(|c| c.track.id==id);
             let suffix = artist.map(|a| format!(" - {a}")).unwrap_or_default();
             let tag = crate::core::source_label(&src);
             if idle {
-                core::play(st).await;
                 reply(st, &target, &format!("正在播放（{tag}）：{title}{suffix}")).await;
             } else {
                 reply(st, &target, &format!("已加入队列（{tag}）：{title}{suffix}")).await;
@@ -454,7 +478,7 @@ async fn handle_event(st: &AppState, d: &Value) {
             reply(st, &target, &lines.join("\n")).await;
         }
         "帮助" => {
-            reply(st, &target, "KOOK Music 指令：\n点歌 歌名 或 点歌 + B站链接/BV号｜队列｜切歌｜暂停｜继续｜停止｜音量 0-100\n也可以打开网页端搜索、粘贴链接点歌、拖动整理队列").await;
+            reply(st, &target, "发送「面板」打开蟹Bro 遥控器。「搜歌 歌名」可先选版本。KOOK Music 指令：\n点歌 歌名 或 点歌 + B站链接/BV号｜队列｜切歌｜暂停｜继续｜停止｜音量 0-100\n也可以打开网页端搜索、粘贴链接点歌、拖动整理队列").await;
         }
         _ => {
             if let Some(rest) = text.strip_prefix("音量") {

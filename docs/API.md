@@ -3,7 +3,8 @@
 基址：`https://<你的站点>`（反代到 `127.0.0.1:8787`）。
 
 - 请求/响应编码：UTF-8 JSON；带 body 的写接口需 `Content-Type: application/json`。
-- **鉴权**：「朋友共享模式」下所有接口开放，无需登录（cookie 鉴权代码保留但 `require_admin` 恒通过）。`/auth/*` 为遗留接口，users 表为空时不可用。
+- **鉴权**：默认「朋友共享模式」，所有接口开放。若服务端设置了 `KOOK_MUSIC_ACCESS_TOKEN`，除 `GET /api/v1/health` 外所有 `/api/*` 与 `/ws` 需携带口令：请求头 `X-Access-Token`、WS 用 `?token=`、或 Cookie `km_access`；不通过返回 `401 {"error":"需要访问口令"}`。
+- **并发**：写接口支持 `X-Player-Revision` 请求头（取最近一次快照的 `revision`）；与当前不一致返回 `409 {"error":"其他人已更新播放状态，请确认后再操作"}`。不带该头时行为同旧版（无条件执行）。
 - 错误格式：非 2xx 返回 `{"error":"中文原因"}`；状态码语义：`400` 参数/平台解析失败、`403` 遗留权限、`404` 资源不存在、`409` 队列 `revision` 冲突、`500` 内部错误。
 - 时间单位：毫秒（`i64`，Unix epoch）；时长字段 `*_ms`。
 
@@ -19,20 +20,20 @@
 {
   "status": "ok",
   "service": "kook-music",
-  "version": "0.3.0",
-  "local_tracks": 2,
+  "version": "0.4.0",
   "queue_len": 0,
   "has_current": false,
   "paused": true,
   "revision": 60,
-  "kook_bot": { "connected": true, "bot_id": "…", "bot_name": "…", "last_error": null, "last_event_ms": 0, "commands_handled": 0 },
-  "engine": { "current_key": "", "streaming": false, "paused": false, "packets_sent": 0, "voice_channel": null, "voice_target": null },
-  "cache": { "dir": "/var/lib/kook-music/cache/media", "files_on_disk": 0, "disk_bytes": 0, "entries": 0, "db_bytes": 0, "max_bytes": 10737418240, "oldest_last_played_at": null },
+  "kook_bot": { "connected": true },
+  "engine": { "streaming": false },
   "server_time_ms": 1797361086253
 }
 ```
 
-> `engine.paused` 为占位字段（恒 false），暂停状态看顶层 `paused`。
+> `/health` 纯内存读取（不做 DB/磁盘 IO），供探活高频调用，即使配置了访问口令也**免口令**。缓存/引擎/配置等细节见下方的 `GET /api/v1/stats`。
+
+> 诊断细节（cache/engine 等）不在 `/health` 里，改由 `GET /api/v1/stats` 提供。
 
 ---
 
@@ -149,7 +150,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `POST` | `/api/v1/queue` | 入队（3 种 body 之一） |
+| `POST` | `/api/v1/queue` | 入队（2 种 body 之一：`token` 或 在线曲目字段）；`autoplay:true` 时空闲会原子入队并起播 |
 | `PATCH` | `/api/v1/queue/reorder` | 拖拽排序（带乐观锁） |
 | `DELETE` | `/api/v1/queue/{id}` | 删除单曲（不在队列则为 no-op 成功） |
 | `DELETE` | `/api/v1/queue` | 清空队列 |
@@ -175,11 +176,6 @@
 
 token 过期/不存在 → `400 {"error":"解析结果已过期，请重新粘贴网址解析"}`。
 
-**C. 本地库（legacy）**
-
-```json
-{ "local_id": "local-3853431793f21c8c" }
-```
 
 ### `PATCH /api/v1/queue/reorder`
 
@@ -233,9 +229,6 @@ token 过期/不存在 → `400 {"error":"解析结果已过期，请重新粘�
 
 按 `played_at DESC`；`limit` 1–200，默认 30。**写入时机：仅在曲目开始播放时记一次**（`play` 取新曲、`skip`/自动切歌到新曲、repeat-one 重播）；`stop` 不再重复写。前端队列面板底部「最近播放」每 250ms 去抖刷新该接口（随 WS 快照 `revision` 变化触发）。
 
-### `POST /api/v1/library/rescan`
-
-扫描 `KOOK_MUSIC_LIBRARY`（默认 `/srv/kook-music/library`），upsert `local_files` 并删除已不存在的记录。响应 `{ "ok": true, "dir": "…", "count": 2 }`。启动时也会自动扫描一次。
 
 ---
 
@@ -246,7 +239,7 @@ token 过期/不存在 → `400 {"error":"解析结果已过期，请重新粘�
 手动触发 LRU 淘汰（运维/测试）。
 
 ```json
-{ "max_bytes": 1024 }     // 可选；不传=按配置上限（默认 10 GiB）
+{ "max_bytes": 1024 }     // 可选；不传=按配置上限（默认 5 GiB）
 ```
 
 响应：`{ "removed": 2, "stats": { …同 health.cache… } }`。
@@ -307,10 +300,17 @@ body：`{ "cookie": "k1=v1; k2=v2; …" }`（支持带 `Cookie:` 前缀/引号�
 
 ---
 
-## 9. 遗留鉴权接口（可忽略）
+## 9. 访问口令（可选）
 
-`POST /api/v1/auth/login {password}`、`POST /api/v1/auth/logout`、`GET /api/v1/auth/me`。
-当前 `users` 表为空且不再创建管理员：`/login` 返回 403「尚未配置管理员…」；`/me` 返回 `{"authenticated": false}`。所有业务接口不受其影响。
+服务端设置 `KOOK_MUSIC_ACCESS_TOKEN` 后：
+
+| 场景 | 方式 |
+| --- | --- |
+| 网页 / REST | 请求头 `X-Access-Token: <口令>`（前端首次 401 时弹口令框，存 localStorage） |
+| WebSocket | `wss://<站点>/ws?token=<口令>` |
+| 其它客户端 | Cookie `km_access=<口令>` 或查询参数 `?token=` |
+
+豁免：`GET /api/v1/health` 与静态页面/资源。未配置口令时完全不校验。原 `/api/v1/auth/*` 接口已移除。
 
 ---
 
@@ -322,8 +322,9 @@ body：`{ "cookie": "k1=v1; k2=v2; …" }`（支持带 `Cookie:` 前缀/引号�
 - 消息格式：
 
 ```json
-{ "type": "hello", "revision": 17, "data": { /* Snapshot */ } }
-{ "type": "state", "revision": 18, "data": { /* Snapshot */ } }
+{ "type": "hello", "revision": 17, "heartbeat_ms": 20000, "data": { /* Snapshot */ } }
+{ "type": "state", "revision": 18, "heartbeat_ms": 20000, "data": { /* Snapshot */ } }
+{ "type": "beat" }   /* 每 20s 一次，客户端超过 55s 无帧应重连 */
 ```
 
 - 服务端会回应 Ping（Pong），也接受 Close。客户端仅在 `hello/state` 时整包替换本地快照即可；断线 1.5s 自动重连（重连后重新收 `hello`）。
@@ -352,6 +353,8 @@ body：`{ "cookie": "k1=v1; k2=v2; …" }`（支持带 `Cookie:` 前缀/引号�
 | `继续` / `播放` | `core::play` | `继续播放：xxx` |
 | `停止` / `关掉` | `core::stop`（离房） | `已停止播放` |
 | `音量 N` | 0–100，越界 clamp | `音量已设为 N%` |
+| `面板` / `遥控器` | 发送/刷新 KOOK 共享控制卡片（含暂停/继续/下一首/音量加减/接下来 3 首；按钮回调走 `message_btn_click`，多次点击约 700ms 合并刷新） | `在配置的频道（KOOK_MUSIC_PANEL_CHANNEL_ID）内可用` |
+| `搜歌 关键词` | 搜索并回复一个临时选歌卡片（最多 4 条、仅发起者可见、2 分钟有效、单次提交） | — |
 | `帮助` | 指令表 | 说明文本 |
 
 权限：`KOOK_ADMIN_IDS`（逗号分隔 KOOK 用户 id）留空 → 所有人可用切歌/暂停/停止/音量；非空 → 仅名单内；点歌/队列/继续/帮助对所有人开放。
@@ -367,3 +370,8 @@ body：`{ "cookie": "k1=v1; k2=v2; …" }`（支持带 `Cookie:` 前缀/引号�
 | 离开语音 | `POST /api/v3/voice/leave` | `{channel_id}` |
 | 发消息 | `POST /api/v3/message/create` | `{target_id, content, type:1}` |
 | 列频道 | `GET /api/v3/channel/list?guild_id=` | 运维查频道 id（`type=2` 为语音） |
+
+
+### `GET /api/v1/stats`（诊断，低频调用）
+
+返回 `queue_len / has_current / revision / cache{dir,files_on_disk,disk_bytes,entries,db_bytes,max_bytes,oldest_last_played_at} / cache_max_bytes / voice_idle_leave_secs / access_token_enabled / kook_bot / engine / server_time_ms`。

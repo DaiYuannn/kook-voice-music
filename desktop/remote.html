@@ -1,0 +1,215 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><title>蟹Bro · KOOK Remote</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101010;color:#fff;font:14px "Segoe UI","Microsoft YaHei",sans-serif;color-scheme:dark}
+main{--green:#1ed760;max-width:560px;margin:auto;padding:18px 21px;min-height:100vh;background:linear-gradient(170deg,#214c39 0%,#172d24 23%,#121212 52%);font-variant-numeric:tabular-nums}
+header,section,footer,form,.row{display:flex;align-items:center;gap:12px}
+header{font-size:16px;font-weight:700;gap:9px;margin-bottom:22px}header svg{color:var(--green)}
+small,footer,.sub{color:#b4b9b6;font-size:12px;font-weight:400}small{margin-left:auto;color:#d3e6db}
+button,input{font:inherit;color:inherit;outline-offset:3px;border:0}button{background:none;cursor:pointer;padding:7px;white-space:nowrap;border-radius:30px;font-weight:600}
+button:hover{background:#ffffff15;transform:scale(1.04)}button:active{transform:scale(.95)}button:disabled{opacity:.38}#pin,#back{border:1px solid #ffffff45;padding:5px 13px;font-size:12px}
+#art,.thumb{width:112px;height:112px;flex:none;background:linear-gradient(135deg,#465750,#24312c);display:grid;place-items:center;overflow:hidden;border-radius:7px;box-shadow:0 10px 24px #0005;font-size:28px}
+img{width:100%;height:100%;object-fit:cover}.thumb{height:40px;width:40px;font-size:14px;border-radius:4px;box-shadow:none}
+.grow{flex:1;min-width:0}b,.sub,h2{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}h2{font-size:27px;margin:7px 0 3px;letter-spacing:-.7px}#src{font-weight:700;color:#54eb8a;font-size:12px}#artist{font-size:14px;color:#dbdfdc}section{gap:18px}
+input[type=range]{appearance:none;flex:1;min-width:0;width:100%;margin:0;height:16px;cursor:pointer;background:linear-gradient(to right,var(--fill,#fff) var(--v,0%),#ffffff35 var(--v,0%)) center/100% 4px no-repeat}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;opacity:0}input[type=range]:hover::-webkit-slider-thumb,input[type=range]:focus::-webkit-slider-thumb{opacity:1}
+input[type=range]:hover,#vol{--fill:var(--green)}
+#seek{display:block;margin:16px 0 1px}footer{justify-content:space-between;font-size:11px}
+#controls{justify-content:center;gap:25px;margin:0 0 11px}#controls button{display:grid;place-items:center;width:40px;height:40px}
+#controls #play{color:#000;background:var(--green);height:50px;width:50px}svg{display:block;width:23px;height:23px}
+#level{width:32px;text-align:right}form{margin:18px 0 20px;background:#292929;border-radius:24px;padding:4px 8px 4px 15px;gap:9px}form svg{width:18px;color:#ccc}#q{background:none;min-width:0;flex:1;padding:8px 0;outline:none;font-size:13px}#q::placeholder{color:#bbb}form:focus-within{box-shadow:0 0 0 1px white}
+#go{font-size:13px;padding:7px 10px}#heading{font-size:16px;color:white}#list{margin-top:7px;max-height:max(150px,calc(100vh - 450px));overflow:auto;scrollbar-width:thin}
+.row{border-radius:6px;padding:7px 2px;gap:12px}.row:hover{background:#ffffff0d}.row b{font-weight:600;margin-bottom:4px}.row button{color:var(--green);font-size:13px}#msg{font-size:12px;color:#f7d79f;overflow-wrap:anywhere}#msg:not(:empty){margin-bottom:10px}
+@media(max-height:610px){main{padding:13px 17px}header{margin-bottom:14px}#art{height:92px;width:92px}#seek{margin-top:10px}form{margin:12px 0}#list{max-height:max(154px,calc(100vh - 394px))}}
+
+#mini{font-size:12px;border:1px solid #ffffff45;padding:5px 10px}#expand{display:none}
+main.compact{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:10px 12px;min-height:0;background:linear-gradient(110deg,#173629,#121212)}
+.compact header,.compact footer,.compact form,.compact #list,.compact #mute{display:none}
+.compact #expand{display:block;font-size:18px;color:#ddd}
+.compact section{gap:10px;min-width:0}.compact #controls{margin:0;gap:3px}.compact #controls button{width:34px;height:34px;padding:5px}
+.compact #controls #play{width:38px;height:38px}.compact #art{width:46px;height:46px}
+.compact h2{font-size:16px;margin:0 0 2px}.compact #artist{font-size:12px}.compact #src{display:none}
+.compact #seek,.compact #msg{grid-column:1/-1;margin:0}.compact #seek{grid-row:2;height:8px;background-size:100% 3px}
+.compact #msg:empty{display:none}.compact.offline #artist{color:#f5ac74}.compact.offline #src{display:block;color:#f5ac74}
+</style>
+<main id="app">
+<header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 10v4m5-9v14M13 3v18m5-14v10m5-7v4"/></svg> 蟹Bro <small id="status">正在连接</small><button id="mini">迷你</button><button id="pin">置顶</button></header>
+<section><div id="art">♪</div><div class="grow"><div id="src">KOOK MUSIC</div><h2 id="title">等待同步</h2><div class="sub" id="artist">共享播放</div></div></section>
+<input id="seek" type="range" min="0" max="1" value="0" aria-label="播放进度"><footer><span id="pos">0:00</span><span id="dur">—</span></footer>
+<section id="controls"><button id="mute" title="频道静音">♬</button><button id="play" title="播放或暂停">▶</button><button id="skip" title="下一首">▶▏</button></section>
+<button id="expand" title="展开遥控器" aria-label="展开遥控器">⤢</button><footer>频道音量<input id="vol" type="range" min="0" max="100" aria-label="频道音量"><span id="level">—</span></footer>
+<form id="form"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="q" placeholder="搜歌、歌手或粘贴 B 站链接" autocomplete="off"><button id="go">搜索</button></form>
+<div id="msg" role="status"></div><footer><strong id="heading">接下来</strong><button id="back" hidden>返回队列</button></footer><div id="list"></div>
+</main>
+<script>
+const root=document.querySelector("main"), $=id=>id==="app"?root:root.querySelector("#"+id),txt=(id,v)=>$(id).textContent=v
+const time=n=>Math.floor(n/60000)+':'+String(Math.floor(n/1000)%60).padStart(2,'0')
+const source=s=>({qq_music:'QQ 音乐',qq:'QQ 音乐',netease:'网易云音乐',bilibili:'哔哩哔哩',local:'本地'})[s]||s||'KOOK'
+let snap,results=null,busy=false,login=false,previous=20,notice='',drag='',track='',seq=0,online=false
+let reconnect,live=false,ws,retry=1000,synced=0,dragRevision
+const searchCache=new Map()
+async function findSongs(q){
+ const cached=searchCache.get(q)
+ if(cached && cached.expires>Date.now())return cached.result
+ const result=await api('search?source=all&q='+encodeURIComponent(q))
+ if(result.items?.length&&!result.warnings?.length){
+   searchCache.delete(q)
+   if(searchCache.size>=12)searchCache.delete(searchCache.keys().next().value)
+   searchCache.set(q,{result,expires:Date.now()+60000})
+ }
+ return result
+}
+async function api(path,data,revision=snap?.revision){
+ let guard=path.startsWith('player/')&&revision!=null?{'X-Player-Revision':String(revision)}:{}
+ let r=await fetch(path,{method:data===undefined?'GET':path.endsWith('volume')||path.endsWith('seek')?'PUT':'POST',headers:{...guard,'X-Remote':'1','Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(path==='state'?5500:27000)})
+ if(r.status===409){render(await api('state'));throw Error('队友已操作，已同步最新状态')}
+ if(r.status===401){auth(true);throw Error('需要点歌台密码')}
+ let v=await r.json().catch(()=>null)
+ if(!r.ok||!v)throw Error(v?.error||v?.message||'服务不可用 · '+r.status)
+ return v
+}
+function auth(v){if(login===v)return;login=v;$('q').value='';$('q').type=v?'password':'text';$('q').placeholder=v?'输入点歌台密码':'搜歌、歌手或粘贴 B 站链接';txt('go',v?'登录':'搜索')}
+const icon=d=>'<svg viewBox="0 0 24 24" fill="currentColor"><path d="'+d+'"/></svg>'
+const paint=e=>e.style.setProperty('--v',100*e.value/Math.max(1,e.max)+'%')
+$('skip').innerHTML=icon('M5 4v16l12-8zM18 4h3v16h-3z')
+function list(){
+ let a=results||snap?.queue||[]
+ txt('heading',(results?'搜索结果':'接下来')+'  ·  '+a.length);$('back').hidden=!results
+ let l=$('list');l.replaceChildren()
+ if(!a.length)l.textContent=results?'没有找到歌曲':'队列空了，点一首吧'
+ a.forEach((t,i)=>{
+ let row=document.createElement('div');row.className='row'
+ row.innerHTML='<span class="sub"></span><div class="grow"><b></b><div class="sub"></div></div><span class="sub"></span>'
+ row.firstChild.className='thumb'
+ row.firstChild.textContent=String(i+1).padStart(2,'0')
+ if(/^https:/.test(t.cover_url)){let img=new Image();img.referrerPolicy='no-referrer';img.onload=()=>row.firstChild.replaceChildren(img);img.src=t.cover_url}
+ row.querySelector('b').textContent=t.title;row.querySelector('div.sub').textContent=[t.artist,source(t.source),t.vip?'VIP':''].filter(Boolean).join(' · ')
+ row.lastChild.textContent=t.duration_ms?time(t.duration_ms):''
+ if(results){let b=document.createElement('button');b.textContent='＋ 点歌';b.onclick=()=>action(async()=>{
+ let {source,source_id,title,artist,album,cover_url,duration_ms}=t
+ let s=await api('queue',t.token?{autoplay:true,token:t.token}:{autoplay:true,source,source_id,title,artist,album,cover_url,duration_ms})
+ results=null;$('q').value='';render(s);list();txt('msg','已加入队列')
+ if(!s.current)render(await api('player/play',{},s.revision))
+ });row.append(b)}
+ l.append(row)
+ })
+}
+function render(s){
+ if(!Array.isArray(s.queue))throw Error('服务版本不匹配')
+ if(snap && (s.revision<snap.revision || (s.revision===snap.revision && s.server_time_ms<snap.server_time_ms)))return
+ synced=performance.now();root.classList.remove('offline')
+ if(!online&&!login)txt('msg','')
+ let t=s.current,old=snap;snap=s;online=true
+ txt('status',live?'● 实时同步':'● 已同步');txt('title',t?.title||'等你点歌');txt('artist',t?.artist||'KOOK 共享播放');txt('src',source(t?.source)+'  /  '+(!t?'空闲':s.paused?'已暂停':'播放中'))
+ if(t?.cover_url!==old?.current?.cover_url){
+ txt('art','♪');if(/^https:\/\//.test(t?.cover_url)){let im=new Image();im.referrerPolicy='no-referrer';im.onerror=()=>txt('art','♪');im.src=t.cover_url;$('art').replaceChildren(im)}
+ }
+ $('play').innerHTML=icon(t&&!s.paused?'M5 4h5v16H5zM14 4h5v16h-5z':'M6 3v18l15-9z');$('skip').disabled=!t;$('play').disabled=!t&&!s.queue.length
+ if(drag!=='seek'){$('seek').max=t?.duration_ms||1;$('seek').disabled=!t?.duration_ms;$('seek').value=s.position_ms||0;txt('pos',time(s.position_ms||0))}
+ txt('dur',t?.duration_ms?time(t.duration_ms):'—')
+ if(drag!=='vol'){$('vol').value=s.volume;txt('level',s.volume+'%')}
+ paint($('vol'));paint($('seek'))
+ $('mute').innerHTML=icon('M2 9h4l6-5v16l-6-5H2z'+(s.volume?'M15 8q5 4 0 8l-1-1.5q3-2.5 0-5zM18 4q9 8 0 16l-1.4-1.5q7.5-6.5 0-13z':'M15 10l1.5-1.5 2.5 2.5 2.5-2.5L23 10l-2.5 2.5L23 15l-1.5 1.5L19 14l-2.5 2.5L15 15l2.5-2.5z'));if(s.volume)previous=s.volume
+ tick();if(s.notice!==notice){notice=s.notice;if(notice)txt('msg',notice)}
+ if(!results&&(!old||JSON.stringify(old.queue)!==JSON.stringify(s.queue)))list()
+}
+function tick(){
+ if(!snap||drag==='seek'||!online)return
+ let elapsed=(!snap.paused&&snap.current&&snap.started_at_ms)?Math.max(0,snap.server_time_ms-snap.started_at_ms+performance.now()-synced):0
+ let pos=Math.min(snap.current?.duration_ms||Infinity,(snap.position_ms||0)+elapsed)
+ $('seek').value=Math.round(pos);paint($('seek'));txt('pos',time(pos))
+}
+setInterval(tick,250)
+function connect(){
+ if(login||ws||reconnect)return
+ let url=new URL('ws',location.href);url.protocol='ws:'
+ let sock=ws=new WebSocket(url)
+ let timeout=6000
+ function arm(){return setTimeout(()=>{if(ws===sock)sock.close()},timeout)}
+ let deadline=arm()
+ sock.onmessage=e=>{
+  if(sock!==ws)return
+  try{let m=JSON.parse(e.data)
+   clearTimeout(deadline)
+   if(m.heartbeat_ms)timeout=55000
+   if(timeout===55000)deadline=arm()
+   if(m.type==='hello'||m.type==='state'){
+    live=true;retry=1000;clearTimeout(fallback);render(m.data);txt('status','● 实时同步')
+  }}catch{sock.close()}
+ }
+ sock.onclose=()=>{
+  if(sock!==ws)return
+  clearTimeout(deadline);ws=null;live=false;txt('status','正在重连');schedulePull(0)
+  reconnect=setTimeout(()=>{reconnect=null;connect()},retry);retry=Math.min(15000,retry*2)
+ }
+}
+let pulling=false
+async function pull(){
+ if(pulling||login||live)return
+ pulling=true
+ try{let state=await api('state');if(!live)render(state)}
+ catch(e){if(live)return;online=false;root.classList.add('offline');txt('src','已离线');txt('status',login?'请登录':'重连中');txt('msg',e.message)}
+ finally{pulling=false}
+}
+let fallback
+function schedulePull(delay){
+ clearTimeout(fallback)
+ if(login||live)return
+ fallback=setTimeout(async()=>{
+  await pull()
+  if(!live&&!login)schedulePull(online?2500:Math.max(2500,retry))
+ },delay)
+}
+function resume(){
+ if(live){tick();return}
+ connect();schedulePull(500)
+}
+window.addEventListener('online',resume)
+window.addEventListener('focus',resume)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()})
+async function action(fn){
+ if(busy)return
+ busy=true;seq++;txt('msg','请稍候…')
+ try{await fn();if($('msg').textContent==='请稍候…')txt('msg','')}catch(e){txt('msg',e.message)}finally{busy=false}
+}
+function control(p,d={},rev=snap?.revision){
+ if(!online||busy){txt('msg',online?'请稍候再试':'正在重连，操作未发送');return}
+ action(async()=>render(await api('player/'+p,d,rev)))
+}
+$('play').onclick=()=>control(snap?.current&&!snap.paused?'pause':'play')
+$('skip').onclick=()=>control('skip')
+$('mute').onclick=()=>control('volume',{value:snap?.volume?0:previous})
+for(let id of ['seek','vol']){
+ let el=$(id)
+ el.onkeydown=()=>{dragRevision=snap?.revision;track=snap?.current?.id}
+ el.onpointerdown=()=>{dragRevision=snap?.revision;drag=id;track=snap?.current?.id}
+ el.addEventListener('input',()=>paint(el))
+ el.oninput=()=>txt(id==='seek'?'pos':'level',id==='seek'?time(+el.value):el.value+'%')
+ el.onchange=()=>{drag='';if(id==='vol')control('volume',{value:+el.value},dragRevision);else if(!track||track===snap?.current?.id)control('seek',{position_ms:+el.value},dragRevision)}
+ el.onpointerup=el.onpointercancel=el.onblur=()=>drag=''
+}
+$('form').onsubmit=e=>{e.preventDefault();action(async()=>{
+ if(login){await api('auth/login',{password:$('q').value});auth(false);render(await api('state'));resume();return}
+ let q=$('q').value.trim();if(!q)return
+ let u=q.match(/https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv)\/[^\s，。】]+|BV[a-zA-Z0-9]{10}/i)
+ if(u)results=[await api('url/resolve',{url:u[0]})]
+ else {let r=await findSongs(q);results=r.items;if(r.warnings?.length)txt('msg',r.warnings.join(' · '))}
+ list()
+})}
+$('back').onclick=()=>{results=null;list();txt('msg','')}
+$('mini').onclick=()=>openFloat(true)
+$('pin').onclick=()=>openFloat(false)
+async function openFloat(mini){
+ try{
+ if(!window.documentPictureInPicture)throw Error('请使用支持画中画的新版 Edge 或 Chrome')
+ let win=window.documentPictureInPicture.window||await documentPictureInPicture.requestWindow({width:380,height:mini?104:595})
+ root.classList.toggle('compact',mini)
+ $('expand').onclick=()=>{root.classList.remove('compact');win.resizeTo(400,670)}
+ if(root.ownerDocument===win.document){win.resizeTo(400,mini?140:670);return}
+ let app=$('app');win.document.head.append(document.querySelector('style').cloneNode(true));win.document.body.append(app)
+ $('pin').onclick=()=>win.close();$('pin').textContent='还原'
+ win.onpagehide=()=>{root.classList.remove('compact');document.body.prepend(app);$('pin').onclick=pin;$('pin').textContent='置顶'}
+ }catch(e){txt('msg',e.message)}
+}
+const pin=$('pin').onclick
+resume()
+</script></html>
