@@ -115,10 +115,15 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 			a.updateTimer()
 		}
 		return 0
-	case wmGetMinMax:
-		if a.mode != "compact" && lparam != 0 {
-			mm := (*MINMAXINFO)(unsafe.Pointer(lparam))
-			mm.MinTrackSize = POINT{a.S(380), a.S(540)}
+	case wmWindowPosChanging:
+		// 主窗口固定尺寸：拒绝任何缩放（包括系统贴边半屏/四分之一屏）
+		if lparam != 0 && a.sizeReady && a.mode == "main" && a.mainW > 0 {
+			wp := (*WINDOWPOS)(unsafe.Pointer(lparam))
+			if wp.Flags&swpNoSize == 0 {
+				// 不置 SWP_NOSIZE（否则尺寸保持原样），直接强制固定尺寸
+				wp.Cx = a.mainW
+				wp.Cy = a.mainH
+			}
 		}
 		return 0
 	case wmTimer:
@@ -167,9 +172,10 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 			a.dpi = newDpi
 			a.initFonts()
 		}
-		if lparam != 0 {
+		a.updateMainSize()
+		if lparam != 0 && a.mode == "main" && a.mainW > 0 {
 			sug := (*RECT)(unsafe.Pointer(lparam))
-			pSetWindowPos.Call(hwnd, 0, uintptr(sug.Left), uintptr(sug.Top), uintptr(sug.Right-sug.Left), uintptr(sug.Bottom-sug.Top), swpNoZOrder|swpNoActivate)
+			pSetWindowPos.Call(hwnd, 0, uintptr(sug.Left), uintptr(sug.Top), uintptr(a.mainW), uintptr(a.mainH), swpNoZOrder|swpNoActivate)
 		}
 		a.invalidate()
 		return 0
@@ -178,8 +184,10 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		case 1:
 			if a.mode == "dock" {
 				a.setMode("compact")
+			} else if a.mode == "compact" {
+				a.setMode("main")
 			} else if !a.hasOverlay() {
-				a.setMode("dock")
+				a.setMode("compact")
 			}
 		case 2:
 			a.togglePlay()
@@ -210,7 +218,7 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		}
 		return 0
 	case wmRButtonUp:
-		if !a.hasOverlay() {
+		if !a.hasOverlay() && (a.mode == "compact" || a.mode == "dock") {
 			a.showBarMenu()
 		}
 		return 0
@@ -221,7 +229,8 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 			a.showFromTray()
 		case 2:
 			if !a.hasOverlay() {
-				a.openSettings()
+				pShowWindow.Call(hwnd, swShow)
+				a.setMode("compact")
 			}
 		case 3:
 			a.quitting = true
@@ -235,6 +244,12 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		case 13:
 			a.quitting = true
 			pDestroyWindow.Call(hwnd)
+		case 14:
+			if !a.hasOverlay() {
+				a.setMode("main")
+				pShowWindow.Call(hwnd, swShow)
+				pSetForegroundWindow.Call(hwnd)
+			}
 		case tbBtnPrev:
 			if a.cli != nil {
 				if a.st.Current != nil {
@@ -269,7 +284,7 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		pPostQuitMessage.Call(0)
 		return 0
 	case wmExitSizeMove:
-		// 拖动/缩放结束：迷你条贴边/拖到最边上变超小图标；主窗口贴边并记忆位置
+		// 拖动结束：迷你条贴边/拖到最边上变超小图标；主窗口贴边并记忆位置
 		if a.mode == "compact" {
 			a.afterCompactDrag()
 		} else if a.mode == "main" {
@@ -336,7 +351,7 @@ func main() {
 	}
 
 	a := &App{
-		mode:         "compact",
+		mode:         "main",
 		wsStatus:     "offline",
 		editMode:     "search",
 		tab:          "queue",
@@ -371,7 +386,7 @@ func main() {
 
 	wc := WNDCLASSEXW{
 		CbSize:     uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:      3 | 0x00020000, // CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW
+		Style:      3, // CS_HREDRAW | CS_VREDRAW
 		WndProc:    wndProcCB,
 		HInstance:  hInst,
 		HIcon:      a.hIcon,
@@ -384,10 +399,10 @@ func main() {
 		0,
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16("蟹Bro · KOOK Music"))),
-		wsPopup,
+		wsMainWindow,
 		0x80000000, // CW_USEDEFAULT
 		0x80000000,
-		310, 70,
+		440, 800,
 		0, 0, hInst, 0,
 	)
 	a.hwnd = hwnd
@@ -411,7 +426,40 @@ func main() {
 	a.hEdit = hEdit
 	pSendMessageW.Call(hEdit, wmSetFont, a.fonts["text"], 1)
 	a.oldEditProc, _, _ = pSetWindowLongPtrW.Call(hEdit, iptr(gwlpWndProc), editProcCB)
-	a.setEditContent("", "")
+	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+	setDarkTitle(hwnd)
+
+	// 固定尺寸主窗口：客户端 420×760(dp)，居中或使用上次保存的位置
+	a.updateMainSize()
+	ow, oh := a.mainW, a.mainH
+	sw, _, _ := pGetSystemMetrics.Call(0)
+	sh, _, _ := pGetSystemMetrics.Call(1)
+	x := (int32(sw) - ow) / 2
+	y := (int32(sh) - oh) / 2
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	if rc, ok := a.validSavedRect(a.cfg.MainRect, a.S(300), a.S(400)); ok {
+		x, y = rc.Left, rc.Top
+	}
+	wa := workAreaFor(RECT{x, y, x + ow, y + oh})
+	if x < wa.Left {
+		x = wa.Left
+	}
+	if y < wa.Top {
+		y = wa.Top
+	}
+	if x+ow > wa.Right {
+		x = wa.Right - ow
+	}
+	if y+oh > wa.Bottom {
+		y = wa.Bottom - oh
+	}
+	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(ow), uintptr(oh), swpNoZOrder|swpNoActivate)
+	a.sizeReady = true
 
 	a.addTray()
 	a.applyHotkeys()

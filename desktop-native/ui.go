@@ -267,14 +267,16 @@ func (a *App) paintWindow(hdc uintptr, dirty RECT) {
 
 	a.seekRect = RECT{}
 	a.volRect = RECT{}
-	if a.onboarding {
+	if a.mode == "dock" {
+		a.paintDock(mdc, w, h)
+	} else if a.mode == "compact" {
+		a.paintCompact(mdc, w, h)
+	} else if a.onboarding {
 		a.paintOnboarding(mdc, w, h)
 	} else if a.settingsOpen {
 		a.paintSettings(mdc, w, h)
-	} else if a.mode == "dock" {
-		a.paintDock(mdc, w, h)
 	} else {
-		a.paintCompact(mdc, w, h)
+		a.paintMain(mdc, w, h)
 	}
 
 	// 只把脏区域拷回屏幕
@@ -710,14 +712,17 @@ func (a *App) paintCompact(hdc uintptr, w, h int32) {
 		a.drawCover(hdc, coverR, "", 9)
 	}
 
-	// 右侧：下一首 + 播放/暂停
+	// 右侧：下一首 / 播放·暂停 / 展开主窗口
 	cy := (h - a.S(5)) / 2
+	expSize := a.S(22)
+	expandR := RECT{w - p - expSize, cy - expSize/2, w - p, cy + expSize/2}
 	playSize := a.S(32)
-	playR := RECT{w - p - playSize, cy - playSize/2, w - p, cy + playSize/2}
+	playR := RECT{expandR.Left - a.S(4) - playSize, cy - playSize/2, expandR.Left - a.S(4), cy + playSize/2}
 	nextSize := a.S(26)
 	nextR := RECT{playR.Left - a.S(2) - nextSize, cy - nextSize/2, playR.Left - a.S(2), cy + nextSize/2}
 	a.iconButton(hdc, playR, map[bool]string{true: iconPlay, false: iconPause}[cur == nil || a.st.Paused], "play", 0, true)
 	a.iconButton(hdc, nextR, iconNext, "skip", 0, false)
+	a.iconButton(hdc, expandR, iconExpand, "expand", 0, false)
 
 	// 文本（两行）
 	title := "等你点歌"
@@ -812,7 +817,7 @@ func (a *App) paintOnboarding(hdc uintptr, w, h int32) {
 		cancelR := RECT{p, connectR.Bottom + a.S(10), w - p, connectR.Bottom + a.S(10) + a.S(40)}
 		a.button(hdc, cancelR, "取消", "onboard_cancel", 0, "ghost")
 	} else {
-		a.text(hdc, "填错随时可右键迷你条打开「设置」更换", RECT{p, connectR.Bottom + a.S(14), w - p, connectR.Bottom + a.S(36)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft)
+		a.text(hdc, "填错随时可在右上角「设置」里更换", RECT{p, connectR.Bottom + a.S(14), w - p, connectR.Bottom + a.S(36)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft)
 	}
 	a.paintToast(hdc, w, h)
 }

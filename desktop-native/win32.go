@@ -120,6 +120,7 @@ const (
 	wmEraseBkgnd  = 0x0014
 	wmSetCursor   = 0x0020
 	wmExitSizeMove = 0x0232
+	wmWindowPosChanging = 0x0046
 	wmGetMinMax   = 0x0024
 	wmCommand     = 0x0111
 	wmTimer       = 0x0113
@@ -136,6 +137,8 @@ const (
 	wmDpiChanged  = 0x02E0
 
 	wsOverlappedWindow = 0x00CF0000
+	// 主窗口：带标题栏/系统菜单/最小化，但不可缩放、不可最大化（避免拖到屏幕边缘变成半屏/四分之一屏）
+	wsMainWindow = 0x00CA0000
 	wsPopup            = 0x80000000
 	wsChild            = 0x40000000
 	wsVisible          = 0x10000000
@@ -246,6 +249,14 @@ type PAINTSTRUCT struct {
 	FRestore   int32
 	FIncUpdate int32
 	RgbReserved [32]byte
+}
+
+type WINDOWPOS struct {
+	Hwnd    uintptr
+	HwndInsertAfter uintptr
+	X, Y    int32
+	Cx, Cy  int32
+	Flags   uint32
 }
 
 type MINMAXINFO struct {

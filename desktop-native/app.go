@@ -50,7 +50,10 @@ type App struct {
 	onboardBusy   bool
 	pendingServer string
 	settingsOpen  bool
-	mode          string // "main" | "compact"
+	mode          string // "main" | "compact" | "dock"
+	mainW, mainH  int32
+	lastDpi       int32
+	sizeReady     bool
 
 	results      []ResultItem
 	resultsErr   string
@@ -425,15 +428,14 @@ func (a *App) startClient(server, token string, initial *State) {
 	a.results = nil
 	a.resultsErr = ""
 	a.tab = "queue"
-	a.setEditContent("", "")
-	a.restoreCompactWindow(false)
+	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
 	a.goSafe(cl.run)
 	a.invalidate()
 }
 
 func (a *App) enterOnboarding(stage string, cancel bool) {
-	if !a.onboarding && !a.settingsOpen {
-		a.rememberCompactBeforeOverlay()
+	if a.mode != "main" {
+		a.setMode("main")
 	}
 	a.onboarding = true
 	a.stage = stage
@@ -451,7 +453,6 @@ func (a *App) enterOnboarding(stage string, cancel bool) {
 		}
 		a.setEditContent("", "输入访问口令")
 	}
-	a.centerOverlayWindow(a.S(360), a.S(430))
 	pSetFocus.Call(a.hEdit)
 	a.invalidate()
 }
@@ -623,12 +624,14 @@ func (a *App) doAction(h Hit) {
 			a.setMode("compact")
 		}
 	case h.Action == "expand":
-		// 主窗口已移除：不再放大
+		if !a.hasOverlay() {
+			a.setMode("main")
+		}
 	case h.Action == "settings":
 		a.openSettings()
 	case h.Action == "settings_close":
 		a.settingsOpen = false
-		a.restoreCompactWindow(true)
+		a.invalidate()
 	case h.Action == "settings_server":
 		a.enterOnboarding("server", true)
 	case h.Action == "settings_web":
@@ -658,8 +661,8 @@ func (a *App) doAction(h Hit) {
 			a.onboarding = false
 			a.onboardErr = ""
 			a.editMode = "search"
-			a.setEditContent("", "")
-			a.restoreCompactWindow(true)
+			a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+			a.invalidate()
 		}
 	case h.Action == "onboard_quit":
 		a.quitting = true
@@ -778,14 +781,14 @@ func (a *App) onEscape() {
 			a.onboarding = false
 			a.onboardErr = ""
 			a.editMode = "search"
-			a.setEditContent("", "")
-			a.restoreCompactWindow(true)
+			a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+			a.invalidate()
 		}
 		return
 	}
 	if a.settingsOpen {
 		a.settingsOpen = false
-		a.restoreCompactWindow(true)
+		a.invalidate()
 		return
 	}
 }

@@ -59,13 +59,57 @@ func (a *App) syncEdit(r RECT, visible bool, cue, mode string) {
 
 // ---------------- 窗口尺寸与模式 ----------------
 
-// ---------------- 无边框小窗布局（仅 迷你条 / 超小图标 / 设置与引导弹窗） ----------------
-
 const (
+	mainWDP    = 420
+	mainHDP    = 760
 	compactWDP = 300
 	compactHDP = 60
 	dockDP     = 54
 )
+
+func (a *App) windowSizeForClient(cw, ch int32) (int32, int32) {
+	var cl, wr RECT
+	pGetClientRect.Call(a.hwnd, uintptr(unsafe.Pointer(&cl)))
+	pGetWindowRect.Call(a.hwnd, uintptr(unsafe.Pointer(&wr)))
+	fx := (wr.Right - wr.Left) - (cl.Right - cl.Left)
+	fy := (wr.Bottom - wr.Top) - (cl.Bottom - cl.Top)
+	if fx < 0 {
+		fx = 0
+	}
+	if fy < 0 {
+		fy = 0
+	}
+	return cw + fx, ch + fy
+}
+
+// updateMainSize：主窗口固定为客户端 420×760(dp)，不可缩放（避免拖到边缘变半屏/四分之一屏）。
+func (a *App) updateMainSize() {
+	if a.hwnd == 0 {
+		return
+	}
+	if a.mode != "main" {
+		if a.mainW > 0 && a.lastDpi > 0 && a.dpi != a.lastDpi {
+			a.mainW = int32(float64(a.mainW)*float64(a.dpi)/float64(a.lastDpi) + 0.5)
+			a.mainH = int32(float64(a.mainH)*float64(a.dpi)/float64(a.lastDpi) + 0.5)
+		}
+		a.lastDpi = a.dpi
+		return
+	}
+	var cl, wr RECT
+	pGetClientRect.Call(a.hwnd, uintptr(unsafe.Pointer(&cl)))
+	pGetWindowRect.Call(a.hwnd, uintptr(unsafe.Pointer(&wr)))
+	fx := (wr.Right - wr.Left) - (cl.Right - cl.Left)
+	fy := (wr.Bottom - wr.Top) - (cl.Bottom - cl.Top)
+	if fx < 0 {
+		fx = 0
+	}
+	if fy < 0 {
+		fy = 0
+	}
+	a.mainW = a.S(mainWDP) + fx
+	a.mainH = a.S(mainHDP) + fy
+	a.lastDpi = a.dpi
+}
 
 func (a *App) roundedRegion(w, h int32) {
 	r := a.S(14)
@@ -87,73 +131,16 @@ func (a *App) placeWindow(x, y, w, h int32, topmost bool) {
 	if topmost {
 		z = hwndTopMost
 	}
-	pSetWindowPos.Call(a.hwnd, z, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoActivate)
+	pSetWindowPos.Call(a.hwnd, z, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoActivate|swpFrameChanged)
 	a.roundedRegion(w, h)
 }
 
 func (a *App) defaultCompactPos(w, h int32) (int32, int32) {
-	rc := a.currentWinRect()
-	wa := workAreaFor(rc)
+	wa := workAreaFor(a.currentWinRect())
 	return wa.Right - w - a.S(16), wa.Bottom - h - a.S(16)
 }
 
-func (a *App) rememberCompactBeforeOverlay() {
-	if a.mode == "compact" && !a.onboarding && !a.settingsOpen {
-		a.compactBeforeOverlay = a.currentWinRect()
-		a.hasCompactOverlayPos = true
-	}
-}
-
-func (a *App) centerOverlayWindow(w, h int32) {
-	base := a.currentWinRect()
-	if a.hasCompactOverlayPos {
-		base = a.compactBeforeOverlay
-	}
-	wa := workAreaFor(base)
-	x := wa.Left + (wa.Right-wa.Left-w)/2
-	y := wa.Top + (wa.Bottom-wa.Top-h)/2
-	if x < wa.Left {
-		x = wa.Left
-	}
-	if y < wa.Top {
-		y = wa.Top
-	}
-	pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), uintptr(wsPopup|wsVisible))
-	a.placeWindow(x, y, w, h, true)
-	a.updateTimer()
-	a.invalidate()
-}
-
-// restoreCompactWindow：关闭设置/引导/登录成功后回到迷你条
-func (a *App) restoreCompactWindow(useSaved bool) {
-	a.mode = "compact"
-	w, h := a.S(compactWDP), a.S(compactHDP)
-	var x, y int32
-	placed := false
-	if a.hasCompactOverlayPos {
-		rc := a.compactBeforeOverlay
-		if rc.Right-rc.Left >= a.S(200) && rc.Bottom-rc.Top >= a.S(40) {
-			x, y = rc.Left, rc.Top
-			placed = true
-		}
-		a.hasCompactOverlayPos = false
-	}
-	if !placed {
-		if rc, ok := a.validSavedRect(a.cfg.MiniRect, a.S(200), a.S(40)); ok {
-			x, y = rc.Left, rc.Top
-			placed = true
-		}
-	}
-	if !placed {
-		x, y = a.defaultCompactPos(w, h)
-	}
-	pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), uintptr(wsPopup|wsVisible))
-	a.placeWindow(x, y, w, h, true)
-	a.updateTimer()
-	a.invalidate()
-}
-
-// setMode 仅支持 "compact"（迷你条）与 "dock"（超小停靠图标）；主窗口已移除
+// setMode 在主窗口(main)、迷你条(compact)、超小停靠图标(dock)之间切换。
 func (a *App) setMode(mode string) {
 	if a.hwnd == 0 {
 		return
@@ -162,36 +149,107 @@ func (a *App) setMode(mode string) {
 		a.enterDock()
 		return
 	}
-	if mode != "compact" {
-		mode = "compact"
+	if mode != "main" && mode != "compact" {
+		mode = "main"
 	}
-	if a.mode == "compact" && !a.onboarding && !a.settingsOpen {
+	prev := a.mode
+	if mode == prev {
 		return
 	}
+	if prev == "compact" || prev == "main" {
+		a.rememberRectForMode()
+		_ = saveConfig(a.cfg)
+	}
+	a.mode = mode
 	a.onboarding = false
 	a.settingsOpen = false
-	a.restoreCompactWindow(true)
+	if mode == "compact" {
+		w, h := a.S(compactWDP), a.S(compactHDP)
+		var x, y int32
+		placed := false
+		if rc, ok := a.validSavedRect(a.cfg.MiniRect, a.S(200), a.S(40)); ok {
+			x, y, placed = rc.Left, rc.Top, true
+		}
+		if !placed {
+			cur := a.currentWinRect()
+			wa := workAreaFor(cur)
+			x, y = cur.Left, cur.Top
+			if x < wa.Left {
+				x = wa.Left
+			}
+			if x+w > wa.Right {
+				x = wa.Right - w
+			}
+			if y < wa.Top {
+				y = wa.Top
+			}
+			if y+h > wa.Bottom {
+				y = wa.Bottom - h
+			}
+		}
+		pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), uintptr(wsPopup|wsVisible))
+		a.placeWindow(x, y, w, h, true)
+		a.rememberRectForMode()
+		_ = saveConfig(a.cfg)
+	} else {
+		if a.mainW == 0 {
+			a.updateMainSize()
+		}
+		if a.mainW == 0 {
+			a.mainW, a.mainH = a.S(mainWDP), a.S(mainHDP)
+		}
+		w, h := a.mainW, a.mainH
+		var x, y int32
+		placed := false
+		if rc, ok := a.validSavedRect(a.cfg.MainRect, a.S(300), a.S(400)); ok {
+			x, y, placed = rc.Left, rc.Top, true
+		}
+		if !placed {
+			cur := a.currentWinRect()
+			wa := workAreaFor(cur)
+			x = wa.Left + (wa.Right-wa.Left-w)/2
+			y = wa.Top + (wa.Bottom-wa.Top-h)/2
+		}
+		wa := workAreaFor(RECT{x, y, x + w, y + h})
+		if x < wa.Left {
+			x = wa.Left
+		}
+		if y < wa.Top {
+			y = wa.Top
+		}
+		if x+w > wa.Right {
+			x = wa.Right - w
+		}
+		if y+h > wa.Bottom {
+			y = wa.Bottom - h
+		}
+		pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), uintptr(wsMainWindow|wsVisible))
+		pSetWindowRgn.Call(a.hwnd, 0, 1)
+		pSetWindowPos.Call(a.hwnd, hwndNotTopMost, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpFrameChanged|swpShowWindow|swpNoActivate)
+		setDarkTitle(a.hwnd)
+		a.scroll = 0
+	}
+	a.updateTimer()
+	a.invalidate()
 }
 
-// openSettings：弹出设置面板（临时放大到 380×590，居中）
+// openSettings：在刷新主窗口内显示设置页
 func (a *App) openSettings() {
 	if a.onboarding {
 		return
 	}
-	if a.mode == "dock" {
-		a.setMode("compact")
-	}
-	if !a.settingsOpen {
-		a.rememberCompactBeforeOverlay()
+	if a.mode != "main" {
+		a.setMode("main")
 	}
 	a.settingsOpen = true
 	a.onboardErr = ""
 	a.autoStart = a.autoStartEnabled()
-	a.centerOverlayWindow(a.S(380), a.S(590))
+	a.invalidate()
 }
 
 func (a *App) showBarMenu() {
 	menu, _, _ := pCreatePopupMenu.Call()
+	pAppendMenuW.Call(menu, mfString, 14, uintptr(unsafe.Pointer(u16("打开主窗口"))))
 	pAppendMenuW.Call(menu, mfString, 11, uintptr(unsafe.Pointer(u16("设置"))))
 	pAppendMenuW.Call(menu, mfString, 12, uintptr(unsafe.Pointer(u16("隐藏到托盘"))))
 	pAppendMenuW.Call(menu, mfString, 13, uintptr(unsafe.Pointer(u16("退出"))))
@@ -253,27 +311,21 @@ func (a *App) onMouseDown(x, y int32) {
 		pSetCapture.Call(a.hwnd)
 		return
 	}
-	if a.hasOverlay() {
-		for i := len(a.hits) - 1; i >= 0; i-- {
-			h := a.hits[i]
-			if hitTestRect(h.Rect, x, y) {
-				a.doAction(h)
-				return
-			}
+	if !a.hasOverlay() {
+		if a.st.Current != nil && a.seekRect.Right > a.seekRect.Left && hitTestRect(a.seekRect, x, y) {
+			a.dragKind = "seek"
+			a.dragPreview = a.seekMsFromX(x)
+			pSetCapture.Call(a.hwnd)
+			a.invalidate()
+			return
 		}
-		// 弹窗顶部区域可拖动
-		if y <= a.S(34) {
-			a.startWindowDrag()
+		if a.mode == "main" && a.volRect.Right > a.volRect.Left && hitTestRect(a.volRect, x, y) {
+			a.dragKind = "vol"
+			a.dragVol = a.volFromX(x)
+			pSetCapture.Call(a.hwnd)
+			a.invalidate()
+			return
 		}
-		return
-	}
-	// 迷你条：进度条可点拖
-	if a.st.Current != nil && a.seekRect.Right > a.seekRect.Left && hitTestRect(a.seekRect, x, y) {
-		a.dragKind = "seek"
-		a.dragPreview = a.seekMsFromX(x)
-		pSetCapture.Call(a.hwnd)
-		a.invalidate()
-		return
 	}
 	for i := len(a.hits) - 1; i >= 0; i-- {
 		h := a.hits[i]
@@ -282,8 +334,10 @@ func (a *App) onMouseDown(x, y int32) {
 			return
 		}
 	}
-	// 其余空白区域按下即可拖动整个迷你条
-	a.startWindowDrag()
+	// 迷你条空白处按住即可拖动
+	if a.mode == "compact" && !a.hasOverlay() {
+		a.startWindowDrag()
+	}
 }
 
 func (a *App) startWindowDrag() {
@@ -307,6 +361,21 @@ func (a *App) onMouseMove(x, y int32) {
 			a.winDragMoved = true
 		}
 		if a.winDragMoved {
+			// 限制在工作区内，拖到屏幕边缘即贴齐边缘（松手可触发吸附/缩成超小图标）
+			wa := workAreaFor(rc)
+			w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+			if nx < wa.Left {
+				nx = wa.Left
+			}
+			if ny < wa.Top {
+				ny = wa.Top
+			}
+			if nx+w > wa.Right {
+				nx = wa.Right - w
+			}
+			if ny+h > wa.Bottom {
+				ny = wa.Bottom - h
+			}
 			pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 		}
 		return
@@ -319,6 +388,20 @@ func (a *App) onMouseMove(x, y int32) {
 			a.dockMoved = true
 		}
 		if a.dockMoved {
+			wa := workAreaFor(rc)
+			w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+			if nx < wa.Left {
+				nx = wa.Left
+			}
+			if ny < wa.Top {
+				ny = wa.Top
+			}
+			if nx+w > wa.Right {
+				nx = wa.Right - w
+			}
+			if ny+h > wa.Bottom {
+				ny = wa.Bottom - h
+			}
 			pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 		}
 		return
@@ -351,36 +434,10 @@ func (a *App) onMouseUp(x, y int32) {
 	if a.winDrag {
 		a.winDrag = false
 		pReleaseCapture.Call()
-		moved := a.winDragMoved
-		a.winDragMoved = false
-		if !moved {
-			return
+		if a.winDragMoved {
+			a.winDragMoved = false
+			a.afterCompactDrag()
 		}
-		if a.hasOverlay() {
-			// 弹窗拖动后限制在工作区内
-			rc := a.currentWinRect()
-			wa := workAreaFor(rc)
-			w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
-			nx, ny := rc.Left, rc.Top
-			if nx < wa.Left {
-				nx = wa.Left
-			}
-			if ny < wa.Top {
-				ny = wa.Top
-			}
-			if nx+w > wa.Right {
-				nx = wa.Right - w
-			}
-			if ny+h > wa.Bottom {
-				ny = wa.Bottom - h
-			}
-			if nx != rc.Left || ny != rc.Top {
-				pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
-			}
-			return
-		}
-		// 迷你条松手：到最边上变超小图标，否则贴边吸附
-		a.afterCompactDrag()
 		return
 	}
 	if a.mode == "dock" && a.dockDrag {
@@ -422,20 +479,19 @@ func (a *App) onWheel(delta int32) {
 	if delta == 0 {
 		return
 	}
-	steps := 0
-	if delta > 0 {
-		steps = int((delta + 60) / 120)
-	} else {
-		steps = -int((-delta + 60) / 120)
-	}
-	if steps == 0 {
-		steps = 1
-		if delta < 0 {
-			steps = -1
-		}
-	}
 	if a.mode == "compact" && !a.hasOverlay() {
-		// 迷你条上滚轮直接调公共音量（每格 3%）
+		steps := 0
+		if delta > 0 {
+			steps = int((delta + 60) / 120)
+		} else {
+			steps = -int((-delta + 60) / 120)
+		}
+		if steps == 0 {
+			steps = 1
+			if delta < 0 {
+				steps = -1
+			}
+		}
 		nv := a.st.Volume + steps*3
 		if nv < 0 {
 			nv = 0
@@ -447,6 +503,14 @@ func (a *App) onWheel(delta int32) {
 		a.volFlashUntil = time.Now().Add(1300 * time.Millisecond)
 		if a.cli != nil && nv != a.st.Volume {
 			a.cli.setVolume(nv, a.st.Revision)
+		}
+		a.invalidate()
+		return
+	}
+	if a.mode == "main" && !a.hasOverlay() {
+		a.scroll -= int(float64(delta) / 120.0 * float64(a.S(94)))
+		if a.scroll < 0 {
+			a.scroll = 0
 		}
 		a.invalidate()
 	}
@@ -553,8 +617,9 @@ func (a *App) balloonTip(title, msg string) {
 
 func (a *App) showTrayMenu() {
 	menu, _, _ := pCreatePopupMenu.Call()
-	pAppendMenuW.Call(menu, mfString, 1, uintptr(unsafe.Pointer(u16("显示迷你条"))))
-	pAppendMenuW.Call(menu, mfString, 2, uintptr(unsafe.Pointer(u16("设置"))))
+	pAppendMenuW.Call(menu, mfString, 1, uintptr(unsafe.Pointer(u16("显示主窗口"))))
+	pAppendMenuW.Call(menu, mfString, 2, uintptr(unsafe.Pointer(u16("迷你模式"))))
+	pAppendMenuW.Call(menu, mfString, 11, uintptr(unsafe.Pointer(u16("设置"))))
 	pAppendMenuW.Call(menu, mfString, 3, uintptr(unsafe.Pointer(u16("退出"))))
 	pt := getCursorPos()
 	pSetForegroundWindow.Call(a.hwnd)
@@ -564,9 +629,8 @@ func (a *App) showTrayMenu() {
 }
 
 func (a *App) showFromTray() {
-	if a.mode == "dock" {
-		// 托盘唤起时回到迷你条更直观
-		a.setMode("compact")
+	if a.mode != "main" {
+		a.setMode("main")
 	}
 	pShowWindow.Call(a.hwnd, swShow)
 	pSetForegroundWindow.Call(a.hwnd)
