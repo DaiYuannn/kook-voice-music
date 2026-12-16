@@ -26,6 +26,9 @@ func setDarkTitle(hwnd uintptr) {
 	pDwmSetWindowAttribute.Call(hwnd, 35, uintptr(unsafe.Pointer(&cap)), 4)
 	border := colorHex(cBg)
 	pDwmSetWindowAttribute.Call(hwnd, 34, uintptr(unsafe.Pointer(&border)), 4)
+	// Win11 圆角窗口（Win10 忽略）；不额外增加渲染开销
+	pref := uint32(2) // DWMWCP_ROUND
+	pDwmSetWindowAttribute.Call(hwnd, 33, uintptr(unsafe.Pointer(&pref)), 4)
 }
 
 func editSubclassProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
@@ -217,7 +220,48 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		a.removeTray()
 		pPostQuitMessage.Call(0)
 		return 0
+	case wmExitSizeMove:
+		// 拖动/缩放结束：记住位置；迷你条贴边吸附
+		if a.mode == "compact" {
+			a.snapCompactToEdge()
+		} else {
+			a.rememberRectForMode()
+			_ = saveConfig(a.cfg)
+		}
+		return 0
+	case wmSetCursor:
+		if lparam&0xFFFF == 1 { // HTCLIENT
+			pt := getCursorPos()
+			screenToClient(hwnd, &pt)
+			if a.pointerClickable(pt.X, pt.Y) {
+				pSetCursor.Call(a.handCursor)
+			} else {
+				pSetCursor.Call(a.arrowCursor)
+			}
+			return 1
+		}
+		r, _, _ = pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
+		return r
+	case wmKeyDown:
+		// 焦点不在搜索框时的键盘快捷键：空格 播放/暂停，Ctrl+F 搜索，Esc 返回/清除
+		fg, _, _ := pGetFocus.Call()
+		if fg != a.hEdit && !a.hasOverlay() {
+			ks, _, _ := pGetKeyState.Call(0x11) // VK_CONTROL
+			ctrl := ks&0x8000 != 0
+			switch {
+			case wparam == 0x20: // space
+				a.togglePlay()
+				return 0
+			case ctrl && (wparam == 'F' || wparam == 'f'):
+				pSetFocus.Call(a.hEdit)
+				return 0
+			case wparam == vkEscape:
+				a.onEscape()
+				return 0
+			}
+		}
 	}
+
 	r, _, _ = pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
 	return r
 }
@@ -262,7 +306,9 @@ func main() {
 	hInst, _, _ := pGetModuleHandleW.Call(0)
 	a.hInst = hInst
 	a.hIcon, _, _ = pLoadIconW.Call(0, idiApplication)
-	cursor, _, _ := pLoadCursorW.Call(0, 32512)
+	cursor, _, _ := pLoadCursorW.Call(0, 32512) // IDC_ARROW
+	a.arrowCursor = cursor
+	a.handCursor, _, _ = pLoadCursorW.Call(0, 32649) // IDC_HAND
 
 	wc := WNDCLASSEXW{
 		CbSize:     uint32(unsafe.Sizeof(WNDCLASSEXW{})),
@@ -323,6 +369,9 @@ func main() {
 	}
 	if y < 0 {
 		y = 0
+	}
+	if rc, ok := a.validSavedRect(a.cfg.MainRect, a.S(360), a.S(500)); ok {
+		x, y, ow, oh = rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top
 	}
 	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(ow), uintptr(oh), swpNoZOrder|swpNoActivate)
 

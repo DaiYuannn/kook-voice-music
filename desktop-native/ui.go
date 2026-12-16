@@ -492,7 +492,12 @@ func (a *App) paintList(hdc uintptr, lr RECT) {
 		}
 		it := a.results[i]
 		row := RECT{lr.Left, y, lr.Right, y + rowH - a.S(4)}
-		a.round(hdc, row, 10, cPanel)
+		a.addHit(row, "row", i)
+		rowBg := uint32(cPanel)
+		if a.isHover("row", i) {
+			rowBg = cPanel2
+		}
+		a.round(hdc, row, 10, rowBg)
 		thumb := a.S(42)
 		tr := RECT{row.Left + a.S(8), row.Top + (row.Bottom-row.Top-thumb)/2, row.Left + a.S(8) + thumb, row.Top + (row.Bottom-row.Top-thumb)/2 + thumb}
 		if it.CoverURL != nil && *it.CoverURL != "" {
@@ -578,7 +583,12 @@ func (a *App) paintQueueList(hdc uintptr, lr RECT) {
 		}
 		it := q[i]
 		row := RECT{lr.Left, y, lr.Right, y + rowH - a.S(4)}
-		a.round(hdc, row, 10, cPanel)
+		a.addHit(row, "row", i)
+		rowBg := uint32(cPanel)
+		if a.isHover("row", i) {
+			rowBg = cPanel2
+		}
+		a.round(hdc, row, 10, rowBg)
 		a.text(hdc, fmt.Sprintf("%02d", i+1), RECT{row.Left + a.S(8), row.Top, row.Left + a.S(36), row.Bottom}, "small", cFaint, dtSingleLine|dtVCenter|dtCenter)
 		btnW := a.S(50)
 		btnR := RECT{row.Right - a.S(8) - btnW, row.Top + (row.Bottom-row.Top-a.S(28))/2, row.Right - a.S(8), row.Top + (row.Bottom-row.Top-a.S(28))/2 + a.S(28)}

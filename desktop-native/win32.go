@@ -47,6 +47,10 @@ var (
 	pSetTimer              = user32.NewProc("SetTimer")
 	pKillTimer             = user32.NewProc("KillTimer")
 	pGetCursorPos          = user32.NewProc("GetCursorPos")
+	pGetFocus              = user32.NewProc("GetFocus")
+	pGetKeyState           = user32.NewProc("GetKeyState")
+	pMonitorFromRect       = user32.NewProc("MonitorFromRect")
+	pGetMonitorInfoW       = user32.NewProc("GetMonitorInfoW")
 	pTrackPopupMenu        = user32.NewProc("TrackPopupMenu")
 	pCreatePopupMenu       = user32.NewProc("CreatePopupMenu")
 	pAppendMenuW           = user32.NewProc("AppendMenuW")
@@ -115,6 +119,7 @@ const (
 	wmShowWindow  = 0x0018
 	wmEraseBkgnd  = 0x0014
 	wmSetCursor   = 0x0020
+	wmExitSizeMove = 0x0232
 	wmGetMinMax   = 0x0024
 	wmCommand     = 0x0111
 	wmTimer       = 0x0113
@@ -250,6 +255,13 @@ type MINMAXINFO struct {
 	MaxTrackSize POINT
 }
 
+type MONITORINFO struct {
+	CbSize    uint32
+	RcMonitor RECT
+	RcWork    RECT
+	DwFlags   uint32
+}
+
 type GUID struct {
 	Data1 uint32
 	Data2 uint16
@@ -315,6 +327,29 @@ func loWord(v uintptr) int16 { return int16(v & 0xFFFF) }
 
 // iptr 把负数的 Win32 常量转成 uintptr（如 GWLP_WNDPROC=-4）
 func iptr(v int32) uintptr { return uintptr(int64(v)) }
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func intersectsRect(a, b RECT) bool {
+	return a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top
+}
+
+// 取窗口所在显示器的工作区（不含任务栏）；多屏/负坐标都正确。
+func workAreaFor(rc RECT) RECT {
+	mi := MONITORINFO{CbSize: uint32(unsafe.Sizeof(MONITORINFO{}))}
+	hmon, _, _ := pMonitorFromRect.Call(uintptr(unsafe.Pointer(&rc)), 2) // MONITOR_DEFAULTTONEAREST
+	if hmon != 0 {
+		if ok, _, _ := pGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+			return mi.RcWork
+		}
+	}
+	return RECT{0, 0, 1920, 1080}
+}
 
 func hitTestRect(r RECT, x, y int32) bool {
 	return x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom

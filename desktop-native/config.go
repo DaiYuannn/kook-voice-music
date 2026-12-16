@@ -12,6 +12,9 @@ type Config struct {
 	Token       string `json:"token,omitempty"`
 	CloseToTray *bool  `json:"closeToTray,omitempty"`
 	Hotkeys     *bool  `json:"hotkeys,omitempty"`
+	// 记住窗口位置/尺寸：[x, y, w, h]
+	MainRect []int32 `json:"mainRect,omitempty"`
+	MiniRect []int32 `json:"miniRect,omitempty"`
 }
 
 func configDir() string {

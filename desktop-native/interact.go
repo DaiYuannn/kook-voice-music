@@ -77,12 +77,15 @@ func (a *App) setMode(mode string) {
 	if mode == a.mode || a.hwnd == 0 {
 		return
 	}
+	// 记住切换前形态的位置
+	a.rememberRectForMode()
+	_ = saveConfig(a.cfg)
 	a.mode = mode
 	style, _, _ := pGetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle))
 	var cw, ch int32
 	var z uintptr
 	if mode == "compact" {
-		style &^= uintptr(0x00040000 | 0x00010000 | 0x00020000) // 去掉 THICKFRAME/MAXIMIZEBOX/MINIMIZEBOX
+		style &^= uintptr(0x00040000 | 0x00010000 | 0x00020000)
 		cw, ch = a.S(380), a.S(98)
 		z = hwndTopMost
 	} else {
@@ -91,22 +94,32 @@ func (a *App) setMode(mode string) {
 		z = hwndNotTopMost
 	}
 	pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), style)
-	ow, oh := a.windowSizeForClient(cw, ch)
-	var wr RECT
-	pGetWindowRect.Call(a.hwnd, uintptr(unsafe.Pointer(&wr)))
-	// 防止坐标跑到屏幕外
-	if wr.Left < 0 {
-		wr.Left = 0
-	}
-	if wr.Top < 0 {
-		wr.Top = 0
-	}
-	pSetWindowPos.Call(a.hwnd, z, uintptr(wr.Left), uintptr(wr.Top), uintptr(ow), uintptr(oh), swpFrameChanged|swpShowWindow|swpNoActivate)
+
+	cur := a.currentWinRect()
+	var x, y, ow, oh int32
 	if mode == "compact" {
-		a.scroll = 0
+		// 迷你条优先用上次位置；否则贴到当前窗口左上附近（保证可见）
+		if rc, ok := a.validSavedRect(a.cfg.MiniRect, a.S(200), a.S(50)); ok {
+			x, y, ow, oh = rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top
+		} else {
+			defaultW, defaultH := a.windowSizeForClient(cw, ch)
+			wa := workAreaFor(cur)
+			x = min32(max32(cur.Left, wa.Left), wa.Right-defaultW)
+			y = min32(max32(cur.Top, wa.Top), wa.Bottom-defaultH)
+			ow, oh = defaultW, defaultH
+		}
 	} else {
-		a.scroll = 0
+		if rc, ok := a.validSavedRect(a.cfg.MainRect, a.S(360), a.S(500)); ok {
+			x, y, ow, oh = rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top
+		} else {
+			ow, oh = a.windowSizeForClient(cw, ch)
+			wa := workAreaFor(cur)
+			x = min32(max32(cur.Left, wa.Left), wa.Right-ow)
+			y = min32(max32(cur.Top, wa.Top), wa.Bottom-oh)
+		}
 	}
+	pSetWindowPos.Call(a.hwnd, z, uintptr(x), uintptr(y), uintptr(ow), uintptr(oh), swpFrameChanged|swpShowWindow|swpNoActivate)
+	a.scroll = 0
 	a.invalidate()
 }
 
@@ -315,4 +328,134 @@ func (a *App) showFromTray() {
 	pShowWindow.Call(a.hwnd, swShow)
 	pSetForegroundWindow.Call(a.hwnd)
 	a.invalidate()
+}
+
+
+// ---------------- 窗口位置记忆 / 迷你条贴边吸附 / 光标 ----------------
+
+func (a *App) currentWinRect() RECT {
+	var rc RECT
+	pGetWindowRect.Call(a.hwnd, uintptr(unsafe.Pointer(&rc)))
+	return rc
+}
+
+// 把当前窗口位置写入配置（不立即落盘；在移动结束/切模式时统一 save）
+func (a *App) rememberRectForMode() {
+	rc := a.currentWinRect()
+	v := []int32{rc.Left, rc.Top, rc.Right - rc.Left, rc.Bottom - rc.Top}
+	if a.mode == "compact" {
+		a.cfg.MiniRect = v
+	} else {
+		a.cfg.MainRect = v
+	}
+}
+
+func (a *App) validSavedRect(v []int32, minW, minH int32) (RECT, bool) {
+	if len(v) != 4 {
+		return RECT{}, false
+	}
+	rc := RECT{v[0], v[1], v[0] + v[2], v[1] + v[3]}
+	if rc.Right-rc.Left < minW || rc.Bottom-rc.Top < minH {
+		return RECT{}, false
+	}
+	wa := workAreaFor(rc)
+	if !intersectsRect(rc, wa) {
+		return RECT{}, false
+	}
+	// 至少 80×40dp 在可见工作区内
+	vis := RECT{max32(rc.Left, wa.Left), max32(rc.Top, wa.Top), min32(rc.Right, wa.Right), min32(rc.Bottom, wa.Bottom)}
+	if vis.Right-vis.Left < a.S(80) || vis.Bottom-vis.Top < a.S(40) {
+		return RECT{}, false
+	}
+	// 完全收回工作区
+	if rc.Left < wa.Left {
+		rc.Left = wa.Left
+	}
+	if rc.Top < wa.Top {
+		rc.Top = wa.Top
+	}
+	if rc.Right > wa.Right {
+		rc.Left -= rc.Right - wa.Right
+		rc.Right = wa.Right
+	}
+	if rc.Bottom > wa.Bottom {
+		rc.Top -= rc.Bottom - wa.Bottom
+		rc.Bottom = wa.Bottom
+	}
+	return rc, true
+}
+
+func max32(a, b int32) int32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+func min32(a, b int32) int32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// 迷你条拖动结束后：靠近工作区边缘 24dp 内自动贴边，并保证完整可见。
+func (a *App) snapCompactToEdge() {
+	if a.mode != "compact" {
+		return
+	}
+	rc := a.currentWinRect()
+	wa := workAreaFor(rc)
+	w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+	th := a.S(24)
+	margin := a.S(10)
+	if abs32(rc.Left-wa.Left) <= th {
+		rc.Left = wa.Left + margin
+	} else if abs32(wa.Right-rc.Right) <= th {
+		rc.Left = wa.Right - w - margin
+	}
+	if abs32(rc.Top-wa.Top) <= th {
+		rc.Top = wa.Top + margin
+	} else if abs32(wa.Bottom-rc.Bottom) <= th {
+		rc.Top = wa.Bottom - h - margin
+	}
+	// 不允许拖出工作区
+	if rc.Left < wa.Left {
+		rc.Left = wa.Left
+	}
+	if rc.Top < wa.Top {
+		rc.Top = wa.Top
+	}
+	if rc.Left+w > wa.Right {
+		rc.Left = wa.Right - w
+	}
+	if rc.Top+h > wa.Bottom {
+		rc.Top = wa.Bottom - h
+	}
+	if rc.Left != a.currentWinRect().Left || rc.Top != a.currentWinRect().Top {
+		pSetWindowPos.Call(a.hwnd, 0, uintptr(rc.Left), uintptr(rc.Top), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+	}
+	a.rememberRectForMode()
+	_ = saveConfig(a.cfg)
+}
+
+// 指针是否悬停在可点击元素上（用于手型光标）
+func (a *App) pointerClickable(x, y int32) bool {
+	if !a.hasOverlay() {
+		if a.st.Current != nil && hitTestRect(a.seekRect, x, y) {
+			return true
+		}
+		if a.mode != "compact" && hitTestRect(a.volRect, x, y) {
+			return true
+		}
+	}
+	for i := len(a.hits) - 1; i >= 0; i-- {
+		h := a.hits[i]
+		if h.Action == "row" {
+			continue
+		}
+		if hitTestRect(h.Rect, x, y) {
+			return true
+		}
+	}
+	return false
 }

@@ -90,6 +90,8 @@ type App struct {
 
 	timerOn    bool
 	needFull   bool
+	handCursor uintptr
+	arrowCursor uintptr
 	trayAdded  bool
 	trayBalloon bool
 	hIcon      uintptr
