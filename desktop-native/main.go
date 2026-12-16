@@ -178,10 +178,8 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		case 1:
 			if a.mode == "dock" {
 				a.setMode("compact")
-			} else if a.mode == "compact" {
-				a.setMode("main")
 			} else if !a.hasOverlay() {
-				a.setMode("compact")
+				a.setMode("dock")
 			}
 		case 2:
 			a.togglePlay()
@@ -211,20 +209,30 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 			a.showTrayMenu()
 		}
 		return 0
+	case wmRButtonUp:
+		if !a.hasOverlay() {
+			a.showBarMenu()
+		}
+		return 0
 	case wmCommand:
 		id := int(wparam & 0xFFFF)
 		switch id {
 		case 1:
 			a.showFromTray()
-			if a.mode == "compact" {
-				a.setMode("main")
-			}
 		case 2:
-			a.showFromTray()
 			if !a.hasOverlay() {
-				a.setMode("compact")
+				a.openSettings()
 			}
 		case 3:
+			a.quitting = true
+			pDestroyWindow.Call(hwnd)
+		case 11:
+			if !a.hasOverlay() {
+				a.openSettings()
+			}
+		case 12:
+			pShowWindow.Call(hwnd, swHide)
+		case 13:
 			a.quitting = true
 			pDestroyWindow.Call(hwnd)
 		case tbBtnPrev:
@@ -328,7 +336,7 @@ func main() {
 	}
 
 	a := &App{
-		mode:         "main",
+		mode:         "compact",
 		wsStatus:     "offline",
 		editMode:     "search",
 		tab:          "queue",
@@ -363,7 +371,7 @@ func main() {
 
 	wc := WNDCLASSEXW{
 		CbSize:     uint32(unsafe.Sizeof(WNDCLASSEXW{})),
-		Style:      3, // CS_HREDRAW | CS_VREDRAW
+		Style:      3 | 0x00020000, // CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW
 		WndProc:    wndProcCB,
 		HInstance:  hInst,
 		HIcon:      a.hIcon,
@@ -376,10 +384,10 @@ func main() {
 		0,
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16("蟹Bro · KOOK Music"))),
-		wsOverlappedWindow,
+		wsPopup,
 		0x80000000, // CW_USEDEFAULT
 		0x80000000,
-		440, 800,
+		310, 70,
 		0, 0, hInst, 0,
 	)
 	a.hwnd = hwnd
@@ -403,28 +411,10 @@ func main() {
 	a.hEdit = hEdit
 	pSendMessageW.Call(hEdit, wmSetFont, a.fonts["text"], 1)
 	a.oldEditProc, _, _ = pSetWindowLongPtrW.Call(hEdit, iptr(gwlpWndProc), editProcCB)
-	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+	a.setEditContent("", "")
 
-	setDarkTitle(hwnd)
 	a.addTray()
 	a.applyHotkeys()
-
-	// 初始尺寸：客户端 420×760(dp)，居中
-	ow, oh := a.windowSizeForClient(a.S(420), a.S(760))
-	sw, _, _ := pGetSystemMetrics.Call(0)
-	sh, _, _ := pGetSystemMetrics.Call(1)
-	x := (int32(sw) - ow) / 2
-	y := (int32(sh) - oh) / 2
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	if rc, ok := a.validSavedRect(a.cfg.MainRect, a.S(360), a.S(500)); ok {
-		x, y, ow, oh = rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top
-	}
-	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(ow), uintptr(oh), swpNoZOrder|swpNoActivate)
 
 	if a.cfg.Server == "" {
 		a.enterOnboarding("server", false)
@@ -452,9 +442,6 @@ func main() {
 		a.initTaskbar()
 	}
 	a.initSMTC()
-	if a.mode != "compact" && !a.hasOverlay() {
-		pSetFocus.Call(hEdit)
-	}
 
 	var msg MSG
 	for {

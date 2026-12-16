@@ -87,7 +87,7 @@ docs/                   本文档目录（panel/ 为 KOOK 卡片设计资料）
 
 ## 桌面端（可选）
 
-- **推荐：原生版 `desktop-native/`**（Windows 10/11 x64，纯 Win32 单窗口，无 WebView/浏览器内核/运行库依赖）：单 exe 约 7MB，常驻内存约 30MB，空闲 CPU≈0；首启在窗口内填一次服务器地址（或邀请链接），之后双击即用；「迷你」在同一窗口缩成 380×98 悬浮条置顶，无第二窗口/黑框；关闭默认收起到托盘。
+- **推荐：原生版 `desktop-native/`**（Windows 10/11 x64，纯 Win32 单窗口，无 WebView/浏览器内核/运行库依赖）：单 exe 约 7MB，常驻内存约 30MB，空闲 CPU≈0；首启弹窗填一次服务器地址（或邀请链接），之后双击即显示 **300×60 无边框圆角迷你条**（封面/歌名/播放/下一首/可拖进度条，滚轮调音量，右键菜单：设置/隐藏/退出）；把迷你条拖到屏幕左/右最边上会缩成 **54×54 超小封面图标**；设置与首启为居中弹窗，关闭后回到迷你条；关闭默认收起到托盘。
 - 预编译包见 [GitHub Releases](https://github.com/DaiYuannn/kook-voice-music/releases)：`CrabBro-Native-Win64-v0.5.0.zip`（未签名，SmartScreen 提示属正常）。
 - 源码构建（Go 1.24+，仅标准库）：`cd desktop-native && go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`
 - 旧版过渡包 `desktop/`（Go + Edge 应用窗口 + PiP）保留作兼容，不再推荐。

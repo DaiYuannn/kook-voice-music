@@ -267,16 +267,14 @@ func (a *App) paintWindow(hdc uintptr, dirty RECT) {
 
 	a.seekRect = RECT{}
 	a.volRect = RECT{}
-	if a.mode == "dock" {
-		a.paintDock(mdc, w, h)
-	} else if a.mode == "compact" {
-		a.paintCompact(mdc, w, h)
-	} else if a.onboarding {
+	if a.onboarding {
 		a.paintOnboarding(mdc, w, h)
 	} else if a.settingsOpen {
 		a.paintSettings(mdc, w, h)
+	} else if a.mode == "dock" {
+		a.paintDock(mdc, w, h)
 	} else {
-		a.paintMain(mdc, w, h)
+		a.paintCompact(mdc, w, h)
 	}
 
 	// 只把脏区域拷回屏幕
@@ -689,71 +687,84 @@ func (a *App) paintDock(hdc uintptr, w, h int32) {
 }
 
 func (a *App) paintCompact(hdc uintptr, w, h int32) {
-	p := a.S(10)
+	p := a.S(8)
+	a.seekRect = RECT{}
+	a.volRect = RECT{}
 	cur := a.st.Current
+
+	// 封面 42dp
+	cover := a.S(42)
+	top := (h - a.S(5) - cover) / 2
+	if top < a.S(2) {
+		top = a.S(2)
+	}
+	coverR := RECT{p, top, p + cover, top + cover}
+	url := ""
+	if cur != nil && cur.CoverURL != nil {
+		url = *cur.CoverURL
+		a.ensureCover(url)
+	}
+	if url != "" {
+		a.drawCover(hdc, coverR, url, 9)
+	} else {
+		a.drawCover(hdc, coverR, "", 9)
+	}
+
+	// 右侧：下一首 + 播放/暂停
+	cy := (h - a.S(5)) / 2
+	playSize := a.S(32)
+	playR := RECT{w - p - playSize, cy - playSize/2, w - p, cy + playSize/2}
+	nextSize := a.S(26)
+	nextR := RECT{playR.Left - a.S(2) - nextSize, cy - nextSize/2, playR.Left - a.S(2), cy + nextSize/2}
+	a.iconButton(hdc, playR, map[bool]string{true: iconPlay, false: iconPause}[cur == nil || a.st.Paused], "play", 0, true)
+	a.iconButton(hdc, nextR, iconNext, "skip", 0, false)
+
+	// 文本（两行）
 	title := "等你点歌"
-	artist := "空闲"
-	sub := ""
-	var posDur int64
+	line2 := "右键：设置 · 隐藏"
 	if cur != nil {
 		title = cur.Title
-		artist = dashIfEmpty(ptrStr(cur.Artist))
-		sub = sourceLabel(cur.Source)
-		if cur.DurationMs != nil {
-			posDur = *cur.DurationMs
+		line2 = sourceLabel(cur.Source)
+		if ar := ptrStr(cur.Artist); ar != "" {
+			line2 = ar + " · " + line2
 		}
-	}
-
-	// 右侧按钮：展开 / 下一首 / 播放
-	btn := a.S(34)
-	cy := h/2 - a.S(4)
-	expandR := RECT{w - p - a.S(28), cy - a.S(14), w - p, cy + a.S(14)}
-	playSize := a.S(40)
-	playR := RECT{expandR.Left - a.S(8) - playSize, cy - playSize/2, expandR.Left - a.S(8), cy + playSize/2}
-	skipR := RECT{playR.Left - a.S(6) - btn, cy - btn/2, playR.Left - a.S(6), cy + btn/2}
-	a.iconButton(hdc, playR, map[bool]string{true: iconPlay, false: iconPause}[cur == nil || a.st.Paused], "play", 0, true)
-	a.iconButton(hdc, skipR, iconNext, "skip", 0, false)
-	a.iconButton(hdc, expandR, iconExpand, "expand", 0, false)
-
-	cover := a.S(62)
-	coverR := RECT{p, (h - a.S(14) - cover) / 2, p + cover, (h - a.S(14) - cover) / 2 + cover}
-	if coverR.Top < a.S(4) {
-		coverR.Top = a.S(4)
-		coverR.Bottom = coverR.Top + cover
-	}
-	if cur != nil && cur.CoverURL != nil {
-		a.drawCover(hdc, coverR, *cur.CoverURL, 8)
-	} else {
-		a.drawCover(hdc, coverR, "", 8)
-	}
-	tx := coverR.Right + a.S(10)
-	tr := RECT{tx, coverR.Top + a.S(2), skipR.Left - a.S(8), coverR.Top + a.S(22)}
-	a.text(hdc, title, tr, "bold", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
-	line2 := artist
-	if sub != "" {
-		line2 += " · " + sub
-		if cur != nil && !a.st.Paused && a.wsStatus == "online" {
-			line2 += " · 播放中"
-		} else if cur != nil {
+		if a.st.Paused {
 			line2 += " · 已暂停"
+		} else if a.wsStatus != "online" {
+			line2 += " · 重连中"
 		}
+	} else if a.wsStatus != "online" {
+		line2 = "连接中…"
 	}
-	a.text(hdc, line2, RECT{tx, coverR.Top + a.S(24), skipR.Left - a.S(8), coverR.Top + a.S(44)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	if a.toastText != "" && time.Now().Before(a.toastUntil) {
+		line2 = a.toastText
+	} else if time.Now().Before(a.volFlashUntil) {
+		line2 = fmt.Sprintf("音量 %d%%", a.volFlash)
+	}
+	tx := coverR.Right + a.S(8)
+	textRight := nextR.Left - a.S(6)
+	a.text(hdc, title, RECT{tx, coverR.Top + a.S(1), textRight, coverR.Top + a.S(21)}, "bold", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	a.text(hdc, line2, RECT{tx, coverR.Top + a.S(22), textRight, coverR.Bottom}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
 
-	// 底部细进度条
-	barR := RECT{p, h - a.S(10), w - p, h - a.S(7)}
+	// 底部细进度条（可点/拖）
+	barR := RECT{p, h - a.S(4), w - p, h - a.S(1)}
 	pos := a.positionMs()
 	shown := pos
 	if a.dragPreview >= 0 {
 		shown = a.dragPreview
 	}
+	dur := int64(0)
+	if cur != nil && cur.DurationMs != nil {
+		dur = *cur.DurationMs
+	}
 	pct := 0.0
-	if posDur > 0 {
-		pct = float64(shown) / float64(posDur)
+	if dur > 0 {
+		pct = float64(shown) / float64(dur)
 	}
 	a.bar(hdc, barR, pct, a.dragKind == "seek")
-	a.seekRect = RECT{barR.Left, barR.Top - a.S(12), barR.Right, h}
-	a.progressRect = RECT{barR.Left, barR.Top - a.S(14), barR.Right, h}
+	a.seekRect = RECT{barR.Left, h - a.S(12), barR.Right, h}
+	a.progressRect = RECT{barR.Left, h - a.S(8), barR.Right, h}
+	a.syncEdit(RECT{}, false, "", a.editMode)
 }
 
 func (a *App) paintOnboarding(hdc uintptr, w, h int32) {
@@ -801,7 +812,7 @@ func (a *App) paintOnboarding(hdc uintptr, w, h int32) {
 		cancelR := RECT{p, connectR.Bottom + a.S(10), w - p, connectR.Bottom + a.S(10) + a.S(40)}
 		a.button(hdc, cancelR, "取消", "onboard_cancel", 0, "ghost")
 	} else {
-		a.text(hdc, "填错随时可在右上角「设置」里更换", RECT{p, connectR.Bottom + a.S(14), w - p, connectR.Bottom + a.S(36)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft)
+		a.text(hdc, "填错随时可右键迷你条打开「设置」更换", RECT{p, connectR.Bottom + a.S(14), w - p, connectR.Bottom + a.S(36)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft)
 	}
 	a.paintToast(hdc, w, h)
 }

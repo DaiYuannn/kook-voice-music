@@ -109,6 +109,7 @@ type App struct {
 	iconAppBig, iconAppSmall uintptr
 	iconPlayIco, iconPauseIco, iconPrevIco, iconNextIco uintptr
 	trayTip   string
+	winTitle  string
 	autoStart bool
 	smtcObj, smtcUpdater, smtcMusic uintptr
 	// 媒体键
@@ -118,6 +119,19 @@ type App struct {
 	dockMoved bool
 	dockOffX  int32
 	dockOffY  int32
+	// 迷你条/弹窗拖动
+	winDrag      bool
+	winDragMoved bool
+	winDragOffX  int32
+	winDragOffY  int32
+	winDragStartX int32
+	winDragStartY int32
+	// 滚轮调音量提示
+	volFlash      int
+	volFlashUntil time.Time
+	// 打开设置/引导前迷你条的位置（关闭后恢复）
+	compactBeforeOverlay RECT
+	hasCompactOverlayPos bool
 }
 
 var gApp *App
@@ -411,12 +425,16 @@ func (a *App) startClient(server, token string, initial *State) {
 	a.results = nil
 	a.resultsErr = ""
 	a.tab = "queue"
-	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+	a.setEditContent("", "")
+	a.restoreCompactWindow(false)
 	a.goSafe(cl.run)
 	a.invalidate()
 }
 
 func (a *App) enterOnboarding(stage string, cancel bool) {
+	if !a.onboarding && !a.settingsOpen {
+		a.rememberCompactBeforeOverlay()
+	}
 	a.onboarding = true
 	a.stage = stage
 	a.onboardCancel = cancel
@@ -433,6 +451,7 @@ func (a *App) enterOnboarding(stage string, cancel bool) {
 		}
 		a.setEditContent("", "输入访问口令")
 	}
+	a.centerOverlayWindow(a.S(360), a.S(430))
 	pSetFocus.Call(a.hEdit)
 	a.invalidate()
 }
@@ -604,15 +623,12 @@ func (a *App) doAction(h Hit) {
 			a.setMode("compact")
 		}
 	case h.Action == "expand":
-		a.setMode("main")
+		// 主窗口已移除：不再放大
 	case h.Action == "settings":
-		a.settingsOpen = true
-		a.onboardErr = ""
-		a.autoStart = a.autoStartEnabled()
-		a.invalidate()
+		a.openSettings()
 	case h.Action == "settings_close":
 		a.settingsOpen = false
-		a.invalidate()
+		a.restoreCompactWindow(true)
 	case h.Action == "settings_server":
 		a.enterOnboarding("server", true)
 	case h.Action == "settings_web":
@@ -642,8 +658,8 @@ func (a *App) doAction(h Hit) {
 			a.onboarding = false
 			a.onboardErr = ""
 			a.editMode = "search"
-			a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
-			a.invalidate()
+			a.setEditContent("", "")
+			a.restoreCompactWindow(true)
 		}
 	case h.Action == "onboard_quit":
 		a.quitting = true
@@ -693,8 +709,13 @@ func (a *App) doAction(h Hit) {
 			a.toast("修改开机自启失败（注册表不可写）")
 		}
 		a.invalidate()
-	case h.Action == "dock_expand":
-		a.setMode("compact")
+	case h.Action == "menu_settings":
+		a.openSettings()
+	case h.Action == "menu_hide":
+		pShowWindow.Call(a.hwnd, swHide)
+	case h.Action == "menu_quit":
+		a.quitting = true
+		pDestroyWindow.Call(a.hwnd)
 	}
 }
 
@@ -757,19 +778,14 @@ func (a *App) onEscape() {
 			a.onboarding = false
 			a.onboardErr = ""
 			a.editMode = "search"
-			a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
-			a.invalidate()
+			a.setEditContent("", "")
+			a.restoreCompactWindow(true)
 		}
 		return
 	}
 	if a.settingsOpen {
 		a.settingsOpen = false
-		a.invalidate()
+		a.restoreCompactWindow(true)
 		return
-	}
-	if a.tab == "search" && a.results != nil {
-		a.results = nil
-		a.scroll = 0
-		a.invalidate()
 	}
 }
