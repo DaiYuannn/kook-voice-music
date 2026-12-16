@@ -196,6 +196,9 @@ $('form').onsubmit=e=>{e.preventDefault();action(async()=>{
  list()
 })}
 $('back').onclick=()=>{results=null;list();txt('msg','')}
+// 通知本机启动器：进入迷你/悬浮时最小化主窗口（否则原窗口只剩一块黑色页面），退出时还原
+const nativeURL=new URL('__win',location.href).href
+function nativeWin(action){const data=JSON.stringify({action});try{if(!navigator.sendBeacon||!navigator.sendBeacon(nativeURL,new Blob([data],{type:'application/json'})))fetch(nativeURL,{method:'POST',headers:{'Content-Type':'application/json'},body:data,keepalive:true}).catch(()=>{})}catch{}}
 $('mini').onclick=()=>openFloat(true)
 $('pin').onclick=()=>openFloat(false)
 async function openFloat(mini){
@@ -206,8 +209,9 @@ async function openFloat(mini){
  $('expand').onclick=()=>{root.classList.remove('compact');win.resizeTo(400,670)}
  if(root.ownerDocument===win.document){win.resizeTo(400,mini?140:670);return}
  let app=$('app');win.document.head.append(document.querySelector('style').cloneNode(true));win.document.body.append(app)
+ nativeWin('minimize')
  $('pin').onclick=()=>win.close();$('pin').textContent='还原'
- win.onpagehide=()=>{root.classList.remove('compact');document.body.prepend(app);$('pin').onclick=pin;$('pin').textContent='置顶'}
+ win.onpagehide=()=>{nativeWin('restore');root.classList.remove('compact');document.body.prepend(app);$('pin').onclick=pin;$('pin').textContent='置顶'}
  }catch(e){txt('msg',e.message)}
 }
 const pin=$('pin').onclick

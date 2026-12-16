@@ -98,6 +98,17 @@ func main() {
 			w.Write(page)
 			return
 		}
+		// 窗口控制：进入迷你/悬浮模式时最小化主窗口，退出时还原（仅本机页面调用）
+		if p == "__win" && r.Method == http.MethodPost {
+			var body struct {
+				Action string `json:"action"`
+			}
+			_ = json.NewDecoder(io.LimitReader(r.Body, 128)).Decode(&body)
+			ok := setMainWindow(body.Action)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"ok":%t}`, ok)
+			return
+		}
 		if p == "ws" && r.Method == "GET" && r.Header.Get("Origin") == origin && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			connected.Add(1)
 			defer connected.Add(-1)

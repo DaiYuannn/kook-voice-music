@@ -1,0 +1,5 @@
+未配置服务器地址。
+
+方式一：CrabBro.exe --server https://你的站点
+方式二：设置环境变量 CRABBRO_SERVER
+方式三：新建 %APPDATA%\CrabBro\config.json，内容为 {"server":"https://你的站点"}
