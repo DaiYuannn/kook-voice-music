@@ -1,0 +1,322 @@
+//go:build windows
+
+package main
+
+import (
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+const winClassName = "CrabBroNativeWnd"
+
+var (
+	wndProcCB  = syscall.NewCallback(wndProc)
+	editProcCB = syscall.NewCallback(editSubclassProc)
+)
+
+func setDarkTitle(hwnd uintptr) {
+	var on uint32 = 1
+	r, _, _ := pDwmSetWindowAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&on)), 4)
+	if r != 0 {
+		pDwmSetWindowAttribute.Call(hwnd, 19, uintptr(unsafe.Pointer(&on)), 4)
+	}
+	cap := colorHex(cBg)
+	pDwmSetWindowAttribute.Call(hwnd, 35, uintptr(unsafe.Pointer(&cap)), 4)
+	border := colorHex(cBg)
+	pDwmSetWindowAttribute.Call(hwnd, 34, uintptr(unsafe.Pointer(&border)), 4)
+}
+
+func editSubclassProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+	a := gApp
+	if a != nil && msg == wmKeyDown {
+		switch wparam {
+		case vkReturn:
+			a.onEditEnter()
+			return 0
+		case vkEscape:
+			a.onEscape()
+			return 0
+		}
+	}
+	old := uintptr(0)
+	if a != nil {
+		old = a.oldEditProc
+	}
+	r, _, _ := pCallWindowProcW.Call(old, hwnd, msg, wparam, lparam)
+	return r
+}
+
+func wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
+	a := gApp
+	if a == nil {
+		r, _, _ := pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
+		return r
+	}
+	if a.hwnd == 0 {
+		a.hwnd = hwnd
+	}
+	switch msg {
+	case wmAppNet:
+		a.drain()
+		return 0
+	case wmAppShow:
+		a.showFromTray()
+		return 0
+	case wmPaint:
+		var ps PAINTSTRUCT
+		hdc, _, _ := pBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			dirty := ps.RcPaint
+			if dirty.Right <= dirty.Left || dirty.Bottom <= dirty.Top {
+				pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&dirty)))
+			}
+			a.paintWindow(hdc, dirty)
+			pEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		}
+		return 0
+	case wmEraseBkgnd:
+		return 1
+	case wmSize:
+		a.invalidate()
+		return 0
+	case wmGetMinMax:
+		if a.mode != "compact" && lparam != 0 {
+			mm := (*MINMAXINFO)(unsafe.Pointer(lparam))
+			mm.MinTrackSize = POINT{a.S(380), a.S(540)}
+		}
+		return 0
+	case wmTimer:
+		switch wparam {
+		case 1:
+			if a.timerOn {
+				if a.progressRect.Right > a.progressRect.Left {
+					r := a.progressRect
+					pInvalidateRect.Call(hwnd, uintptr(unsafe.Pointer(&r)), 0)
+				} else {
+					a.invalidate()
+				}
+			}
+		case 2:
+			a.toastText = ""
+			pKillTimer.Call(hwnd, 2)
+			a.invalidate()
+		}
+		return 0
+	case wmMouseMove:
+		x := int32(int16(lparam & 0xFFFF))
+		y := int32(int16((lparam >> 16) & 0xFFFF))
+		a.onMouseMove(x, y)
+		return 0
+	case wmLButtonDown:
+		x := int32(int16(lparam & 0xFFFF))
+		y := int32(int16((lparam >> 16) & 0xFFFF))
+		a.onMouseDown(x, y)
+		return 0
+	case wmLButtonUp:
+		x := int32(int16(lparam & 0xFFFF))
+		y := int32(int16((lparam >> 16) & 0xFFFF))
+		a.onMouseUp(x, y)
+		return 0
+	case wmMouseWheel:
+		delta := int32(int16((wparam >> 16) & 0xFFFF))
+		a.onWheel(delta)
+		return 0
+	case wmCtlColorEdit:
+		pSetTextColor.Call(wparam, uintptr(colorHex(cText)))
+		pSetBkColor.Call(wparam, uintptr(colorHex(cPanel2)))
+		return a.editBrush
+	case wmDpiChanged:
+		newDpi := int32(wparam & 0xFFFF)
+		if newDpi > 0 {
+			a.dpi = newDpi
+			a.initFonts()
+		}
+		if lparam != 0 {
+			sug := (*RECT)(unsafe.Pointer(lparam))
+			pSetWindowPos.Call(hwnd, 0, uintptr(sug.Left), uintptr(sug.Top), uintptr(sug.Right-sug.Left), uintptr(sug.Bottom-sug.Top), swpNoZOrder|swpNoActivate)
+		}
+		a.invalidate()
+		return 0
+	case wmHotKey:
+		switch wparam {
+		case 1:
+			if a.mode == "compact" {
+				a.setMode("main")
+			} else if !a.hasOverlay() {
+				a.setMode("compact")
+			}
+		case 2:
+			a.togglePlay()
+		}
+		return 0
+	case wmAppTray:
+		ev := int(lparam & 0xFFFF)
+		if ev == wmLButtonDblClk {
+			a.showFromTray()
+		} else if ev == wmRButtonUp {
+			a.showTrayMenu()
+		}
+		return 0
+	case wmCommand:
+		id := int(wparam & 0xFFFF)
+		switch id {
+		case 1:
+			a.showFromTray()
+			if a.mode == "compact" {
+				a.setMode("main")
+			}
+		case 2:
+			a.showFromTray()
+			if !a.hasOverlay() {
+				a.setMode("compact")
+			}
+		case 3:
+			a.quitting = true
+			pDestroyWindow.Call(hwnd)
+		}
+		return 0
+	case wmClose:
+		if !a.quitting && a.cfg.closeToTray() && a.cfg.Server != "" {
+			pShowWindow.Call(hwnd, swHide)
+			if !a.trayBalloon {
+				a.trayBalloon = true
+				a.balloonTip("蟹Bro 仍在托盘运行", "双击托盘图标，或右键选择「显示主界面」")
+			}
+			return 0
+		}
+		pDestroyWindow.Call(hwnd)
+		return 0
+	case wmDestroy:
+		a.removeTray()
+		pPostQuitMessage.Call(0)
+		return 0
+	}
+	r, _, _ := pDefWindowProcW.Call(hwnd, msg, wparam, lparam)
+	return r
+}
+
+func main() {
+	// 高 DPI：Per-Monitor V2（旧系统失败则忽略）
+	pSetProcessDpiAwareCtx.Call(^uintptr(3))
+
+	// 单实例：已有窗口则唤起并退出
+	m, _, lastErr := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16("Local\\CrabBroNativeSingleInstance"))))
+	if m != 0 {
+		if e, ok := lastErr.(syscall.Errno); ok && e == errorAlreadyExists {
+			if hwnd, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(u16(winClassName))), 0); hwnd != 0 {
+				pPostMessageW.Call(hwnd, wmAppShow, 0, 0)
+			}
+			return
+		}
+	}
+
+	a := &App{
+		mode:         "main",
+		wsStatus:     "offline",
+		editMode:     "search",
+		tab:          "queue",
+		dragPreview:  -1,
+		dragVol:      -1,
+		fonts:        map[string]uintptr{},
+		coverCache:   map[string]*coverArt{},
+		coverBusy:    map[string]bool{},
+		coverBad:     map[string]bool{},
+		searchMap:    map[string]searchEntry{},
+	}
+	a.cfg = loadConfig()
+	gApp = a
+
+	hInst, _, _ := pGetModuleHandleW.Call(0)
+	a.hInst = hInst
+	a.hIcon, _, _ = pLoadIconW.Call(0, idiApplication)
+	cursor, _, _ := pLoadCursorW.Call(0, 32512)
+
+	wc := WNDCLASSEXW{
+		CbSize:     uint32(unsafe.Sizeof(WNDCLASSEXW{})),
+		Style:      3, // CS_HREDRAW | CS_VREDRAW
+		WndProc:    wndProcCB,
+		HInstance:  hInst,
+		HIcon:      a.hIcon,
+		HCursor:    cursor,
+		ClassName:  u16(winClassName),
+	}
+	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	hwnd, _, _ := pCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16(winClassName))),
+		uintptr(unsafe.Pointer(u16("蟹Bro · KOOK Music"))),
+		wsOverlappedWindow,
+		0x80000000, // CW_USEDEFAULT
+		0x80000000,
+		440, 800,
+		0, 0, hInst, 0,
+	)
+	a.hwnd = hwnd
+	dpi, _, _ := pGetDpiForWindow.Call(hwnd)
+	if dpi == 0 {
+		dpi = 96
+	}
+	a.dpi = int32(dpi)
+	a.initFonts()
+	a.editBrush, _, _ = pCreateSolidBrush.Call(uintptr(colorHex(cPanel2)))
+
+	// 原生 EDIT：搜索/服务器/口令共用，保持中文输入法与粘贴
+	hEdit, _, _ := pCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16("EDIT"))),
+		uintptr(unsafe.Pointer(u16(""))),
+		uintptr(wsChild|esAutoHScroll|esLeft),
+		0, 0, 10, 10,
+		hwnd, 0, hInst, 0,
+	)
+	a.hEdit = hEdit
+	pSendMessageW.Call(hEdit, wmSetFont, a.fonts["text"], 1)
+	a.oldEditProc, _, _ = pSetWindowLongPtrW.Call(hEdit, iptr(gwlpWndProc), editProcCB)
+	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+
+	setDarkTitle(hwnd)
+	a.addTray()
+	a.applyHotkeys()
+
+	// 初始尺寸：客户端 420×760(dp)，居中
+	ow, oh := a.windowSizeForClient(a.S(420), a.S(760))
+	sw, _, _ := pGetSystemMetrics.Call(0)
+	sh, _, _ := pGetSystemMetrics.Call(1)
+	x := (int32(sw) - ow) / 2
+	y := (int32(sh) - oh) / 2
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(ow), uintptr(oh), swpNoZOrder|swpNoActivate)
+
+	if a.cfg.Server == "" {
+		a.enterOnboarding("server", false)
+		clip := strings.TrimSpace(clipboardText())
+		if strings.HasPrefix(strings.ToLower(clip), "http") {
+			setWindowText(a.hEdit, clip)
+		}
+	} else {
+		a.startClient(a.cfg.Server, a.cfg.Token, nil)
+	}
+
+	pShowWindow.Call(hwnd, swShow)
+	pUpdateWindow.Call(hwnd)
+	if a.mode != "compact" && !a.hasOverlay() {
+		pSetFocus.Call(hEdit)
+	}
+
+	var msg MSG
+	for {
+		r, _, _ := pGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+		if int32(r) <= 0 {
+			break
+		}
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+	}
+}

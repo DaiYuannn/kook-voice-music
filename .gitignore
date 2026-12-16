@@ -43,3 +43,7 @@ desktop/*.exe
 desktop/CrabBro-config.txt
 desktop/*.zip
 desktop/CrabBro-Win64-*/
+
+desktop-native/*.exe
+desktop-native/*.zip
+desktop-native/shot_*.png

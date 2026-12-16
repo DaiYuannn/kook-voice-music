@@ -87,9 +87,10 @@ docs/                   本文档目录（panel/ 为 KOOK 卡片设计资料）
 
 ## 桌面端（可选）
 
-- 预编译包见 [GitHub Releases](https://github.com/DaiYuannn/kook-voice-music/releases)：`CrabBro-Win64-v0.4.0.zip`（未签名，使用系统 Edge/Chrome，需要 Windows 10/11 x64）。
-- 首次运行需指定服务器：`CrabBro.exe --server https://你的站点`，或环境变量 `CRABBRO_SERVER`，或 `%APPDATA%\CrabBro\config.json` 写入 `{"server":"https://你的站点"}`。
-- 源码在 `desktop/`（Go 1.24+，仅标准库）：`go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`；可用 `-ldflags "-X main.defaultSite=https://你的站点"` 写入默认服务器。
+- **推荐：原生版 `desktop-native/`**（Windows 10/11 x64，纯 Win32 单窗口，无 WebView/浏览器内核/运行库依赖）：单 exe 约 7MB，常驻内存约 30MB，空闲 CPU≈0；首启在窗口内填一次服务器地址（或邀请链接），之后双击即用；「迷你」在同一窗口缩成 380×98 悬浮条置顶，无第二窗口/黑框；关闭默认收起到托盘。
+- 预编译包见 [GitHub Releases](https://github.com/DaiYuannn/kook-voice-music/releases)：`CrabBro-Native-Win64-v0.5.0.zip`（未签名，SmartScreen 提示属正常）。
+- 源码构建（Go 1.24+，仅标准库）：`cd desktop-native && go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`
+- 旧版过渡包 `desktop/`（Go + Edge 应用窗口 + PiP）保留作兼容，不再推荐。
 
 ## 快速开始（开发）
 
