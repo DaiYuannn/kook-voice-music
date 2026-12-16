@@ -42,3 +42,4 @@ Thumbs.db
 desktop/*.exe
 desktop/CrabBro-config.txt
 desktop/*.zip
+desktop/CrabBro-Win64-*/
