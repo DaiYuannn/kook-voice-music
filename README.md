@@ -85,6 +85,12 @@ tools/                  部署与测试脚本（读取 .env.deploy 里的 HOST/K
 docs/                   本文档目录（panel/ 为 KOOK 卡片设计资料）
 ```
 
+## 桌面端（可选）
+
+- 预编译包见 [GitHub Releases](https://github.com/DaiYuannn/kook-voice-music/releases)：`CrabBro-Win64-v0.4.0.zip`（未签名，使用系统 Edge/Chrome，需要 Windows 10/11 x64）。
+- 首次运行需指定服务器：`CrabBro.exe --server https://你的站点`，或环境变量 `CRABBRO_SERVER`，或 `%APPDATA%\CrabBro\config.json` 写入 `{"server":"https://你的站点"}`。
+- 源码在 `desktop/`（Go 1.24+，仅标准库）：`go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`；可用 `-ldflags "-X main.defaultSite=https://你的站点"` 写入默认服务器。
+
 ## 快速开始（开发）
 
 前置：Rust stable、Node 20+、FFmpeg（带 libopus 编码器）、libopus 开发包。
