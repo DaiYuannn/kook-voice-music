@@ -103,6 +103,21 @@ type App struct {
 	memBmp uintptr
 	memW   int32
 	memH   int32
+
+	// Windows 集成
+	taskbar   uintptr
+	iconAppBig, iconAppSmall uintptr
+	iconPlayIco, iconPauseIco, iconPrevIco, iconNextIco uintptr
+	trayTip   string
+	autoStart bool
+	smtcObj, smtcUpdater, smtcMusic uintptr
+	// 媒体键
+	mkPrev, mkPlay, mkNext bool
+	// 停靠托盘图标（超小图标模式）
+	dockDrag  bool
+	dockMoved bool
+	dockOffX  int32
+	dockOffY  int32
 }
 
 var gApp *App
@@ -181,6 +196,11 @@ func (a *App) applyState(s *State) {
 	if s.Current != nil && s.Current.CoverURL != nil && *s.Current.CoverURL != "" {
 		a.ensureCover(*s.Current.CoverURL)
 	}
+	// Windows 原生集成（都自带空值守卫，失败静默）
+	a.updateSMTC()
+	a.updateTaskbarButtons()
+	a.updateTaskbarProgress()
+	a.updateTrayTipFor(s)
 	a.invalidate()
 }
 
@@ -530,15 +550,36 @@ func (a *App) applyHotkeys() {
 		pUnregisterHotKey.Call(a.hwnd, 2)
 		a.hk2 = false
 	}
-	if !a.cfg.hotkeysEnabled() {
-		return
+	if a.mkPrev {
+		pUnregisterHotKey.Call(a.hwnd, 10)
+		a.mkPrev = false
 	}
-	ok1, _, _ := pRegisterHotKey.Call(a.hwnd, 1, modControl|modAlt, 'M')
-	ok2, _, _ := pRegisterHotKey.Call(a.hwnd, 2, modControl|modAlt, 0x20)
-	a.hk1 = ok1 != 0
-	a.hk2 = ok2 != 0
-	if !a.hk1 || !a.hk2 {
-		a.toast("全局快捷键被占用（仍可用界面按钮）")
+	if a.mkPlay {
+		pUnregisterHotKey.Call(a.hwnd, 11)
+		a.mkPlay = false
+	}
+	if a.mkNext {
+		pUnregisterHotKey.Call(a.hwnd, 12)
+		a.mkNext = false
+	}
+	if a.cfg.hotkeysEnabled() {
+		ok1, _, _ := pRegisterHotKey.Call(a.hwnd, 1, modControl|modAlt, 'M')
+		ok2, _, _ := pRegisterHotKey.Call(a.hwnd, 2, modControl|modAlt, 0x20)
+		a.hk1 = ok1 != 0
+		a.hk2 = ok2 != 0
+		if !a.hk1 || !a.hk2 {
+			a.toast("全局快捷键被占用（仍可用界面按钮）")
+		}
+	}
+	if a.cfg.mediaKeysEnabled() {
+		const noRepeat = 0x4000 // MOD_NOREPEAT
+		r1, _, _ := pRegisterHotKey.Call(a.hwnd, 10, noRepeat, 0xB1) // VK_MEDIA_PREV_TRACK
+		r2, _, _ := pRegisterHotKey.Call(a.hwnd, 11, noRepeat, 0xB3) // VK_MEDIA_PLAY_PAUSE
+		r3, _, _ := pRegisterHotKey.Call(a.hwnd, 12, noRepeat, 0xB0) // VK_MEDIA_NEXT_TRACK
+		a.mkPrev, a.mkPlay, a.mkNext = r1 != 0, r2 != 0, r3 != 0
+		if a.mkPlay {
+			// 注册成功说明媒体键已由本程序接管
+		}
 	}
 }
 
@@ -567,6 +608,7 @@ func (a *App) doAction(h Hit) {
 	case h.Action == "settings":
 		a.settingsOpen = true
 		a.onboardErr = ""
+		a.autoStart = a.autoStartEnabled()
 		a.invalidate()
 	case h.Action == "settings_close":
 		a.settingsOpen = false
@@ -636,6 +678,23 @@ func (a *App) doAction(h Hit) {
 	case h.Action == "settings_token":
 		a.pendingServer = a.cfg.Server
 		a.enterOnboarding("token", true)
+	case h.Action == "settings_mediakeys":
+		v := !a.cfg.mediaKeysEnabled()
+		a.cfg.MediaKeys = &v
+		a.saveCfg()
+		a.applyHotkeys()
+		a.toast(map[bool]string{true: "已启用媒体键控制（播放键/上一首/下一首）", false: "已关闭媒体键控制"}[v])
+	case h.Action == "settings_autostart":
+		want := !a.autoStart
+		if a.setAutoStart(want) {
+			a.autoStart = want
+			a.toast(map[bool]string{true: "已开启开机自动启动", false: "已关闭开机自动启动"}[want])
+		} else {
+			a.toast("修改开机自启失败（注册表不可写）")
+		}
+		a.invalidate()
+	case h.Action == "dock_expand":
+		a.setMode("compact")
 	}
 }
 

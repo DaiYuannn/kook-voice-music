@@ -136,6 +136,7 @@ const (
 	wmDpiChanged  = 0x02E0
 
 	wsOverlappedWindow = 0x00CF0000
+	wsPopup            = 0x80000000
 	wsChild            = 0x40000000
 	wsVisible          = 0x10000000
 	esAutoHScroll      = 0x0080

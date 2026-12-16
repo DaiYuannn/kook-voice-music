@@ -15,6 +15,9 @@ type Config struct {
 	// 记住窗口位置/尺寸：[x, y, w, h]
 	MainRect []int32 `json:"mainRect,omitempty"`
 	MiniRect []int32 `json:"miniRect,omitempty"`
+	DockRect []int32 `json:"dockRect,omitempty"`
+	// 媒体键控制（默认开启；可能与其他播放器冲突，可在设置里关闭）
+	MediaKeys *bool `json:"mediaKeys,omitempty"`
 }
 
 func configDir() string {
@@ -58,6 +61,10 @@ func (c Config) closeToTray() bool {
 
 func (c Config) hotkeysEnabled() bool {
 	return c.Hotkeys != nil && *c.Hotkeys
+}
+
+func (c Config) mediaKeysEnabled() bool {
+	return c.MediaKeys == nil || *c.MediaKeys
 }
 
 // normalizeServer 接受 "music.example.com" / "https://music.example.com/#join" 等输入，

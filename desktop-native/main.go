@@ -14,6 +14,7 @@ const winClassName = "CrabBroNativeWnd"
 var (
 	wndProcCB  = syscall.NewCallback(wndProc)
 	editProcCB = syscall.NewCallback(editSubclassProc)
+	taskbarCreatedMsgID uint32
 )
 
 func setDarkTitle(hwnd uintptr) {
@@ -74,6 +75,11 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 	}
 	if a.hwnd == 0 {
 		a.hwnd = hwnd
+	}
+	if taskbarCreatedMsgID != 0 && uint32(msg) == taskbarCreatedMsgID {
+		a.taskbar = 0 // explorer 重启后重新创建
+		a.initTaskbar()
+		return 0
 	}
 	switch msg {
 	case wmAppNet:
@@ -170,13 +176,31 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 	case wmHotKey:
 		switch wparam {
 		case 1:
-			if a.mode == "compact" {
+			if a.mode == "dock" {
+				a.setMode("compact")
+			} else if a.mode == "compact" {
 				a.setMode("main")
 			} else if !a.hasOverlay() {
 				a.setMode("compact")
 			}
 		case 2:
 			a.togglePlay()
+		case 10: // 媒体键：上一首（当前曲回到开头；无当前则播放）
+			if a.cli != nil {
+				if a.st.Current != nil {
+					a.cli.seek(0, a.st.Revision)
+				} else {
+					a.togglePlay()
+				}
+			}
+		case 11: // 媒体键：播放/暂停
+			a.togglePlay()
+		case 12: // 媒体键：下一首
+			if a.cli != nil {
+				if a.st.Current != nil || len(a.st.Queue) > 0 {
+					a.cli.skip(a.st.Revision)
+				}
+			}
 		}
 		return 0
 	case wmAppTray:
@@ -203,6 +227,20 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		case 3:
 			a.quitting = true
 			pDestroyWindow.Call(hwnd)
+		case tbBtnPrev:
+			if a.cli != nil {
+				if a.st.Current != nil {
+					a.cli.seek(0, a.st.Revision)
+				} else {
+					a.togglePlay()
+				}
+			}
+		case tbBtnPlay:
+			a.togglePlay()
+		case tbBtnNext:
+			if a.cli != nil && (a.st.Current != nil || len(a.st.Queue) > 0) {
+				a.cli.skip(a.st.Revision)
+			}
 		}
 		return 0
 	case wmClose:
@@ -218,13 +256,16 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		return 0
 	case wmDestroy:
 		a.removeTray()
+		a.closeSMTC()
+		a.releaseTaskbar()
 		pPostQuitMessage.Call(0)
 		return 0
 	case wmExitSizeMove:
-		// 拖动/缩放结束：记住位置；迷你条贴边吸附
+		// 拖动/缩放结束：迷你条贴边/拖到最边上变超小图标；主窗口贴边并记忆位置
 		if a.mode == "compact" {
-			a.snapCompactToEdge()
-		} else {
+			a.afterCompactDrag()
+		} else if a.mode == "main" {
+			a.snapMainToEdge()
 			a.rememberRectForMode()
 			_ = saveConfig(a.cfg)
 		}
@@ -305,7 +346,17 @@ func main() {
 
 	hInst, _, _ := pGetModuleHandleW.Call(0)
 	a.hInst = hInst
-	a.hIcon, _, _ = pLoadIconW.Call(0, idiApplication)
+	// 自定义应用图标（代码绘制，无外部资源文件）
+	a.iconAppSmall = makeIcon(16, "app")
+	a.iconAppBig = makeIcon(48, "app")
+	a.hIcon = makeIcon(32, "app")
+	if a.hIcon == 0 {
+		a.hIcon, _, _ = pLoadIconW.Call(0, idiApplication)
+	}
+	a.iconPlayIco = makeIcon(16, "play")
+	a.iconPauseIco = makeIcon(16, "pause")
+	a.iconPrevIco = makeIcon(16, "prev")
+	a.iconNextIco = makeIcon(16, "next")
 	cursor, _, _ := pLoadCursorW.Call(0, 32512) // IDC_ARROW
 	a.arrowCursor = cursor
 	a.handCursor, _, _ = pLoadCursorW.Call(0, 32649) // IDC_HAND
@@ -389,6 +440,18 @@ func main() {
 	// WM_SHOWWINDOW 回调时窗口尚未真正可见，InvalidateRect 可能被忽略；显示后再强制无效化并重绘首帧
 	a.onShownOrRestored()
 	pUpdateWindow.Call(hwnd)
+	if a.iconAppSmall != 0 {
+		pSendMessageW.Call(hwnd, 0x0080 /*WM_SETICON*/, 0, a.iconAppSmall)
+	}
+	if a.iconAppBig != 0 {
+		pSendMessageW.Call(hwnd, 0x0080, 1, a.iconAppBig)
+	}
+	if r, _, _ := pRegisterWindowMsgW.Call(uintptr(unsafe.Pointer(u16("TaskbarButtonCreated")))); r != 0 {
+		taskbarCreatedMsgID = uint32(r)
+		// 若任务栏按钮早已创建，主动尝试初始化一次
+		a.initTaskbar()
+	}
+	a.initSMTC()
 	if a.mode != "compact" && !a.hasOverlay() {
 		pSetFocus.Call(hEdit)
 	}

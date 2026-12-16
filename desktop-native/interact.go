@@ -77,11 +77,30 @@ func (a *App) setMode(mode string) {
 	if mode == a.mode || a.hwnd == 0 {
 		return
 	}
+	if mode == "dock" {
+		a.enterDock()
+		return
+	}
 	// 记住切换前形态的位置
-	a.rememberRectForMode()
+	if a.mode != "dock" {
+		a.rememberRectForMode()
+	}
 	_ = saveConfig(a.cfg)
+	prevMode := a.mode
 	a.mode = mode
-	style, _, _ := pGetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle))
+	var style uintptr
+	if prevMode == "dock" {
+		style = wsOverlappedWindow
+		pSetWindowRgn.Call(a.hwnd, 0, 1)
+		// 从超小图标恢复成迷你条时贴近屏幕边缘：直接使用上次迷你条位置或屏幕右下
+		if mode == "compact" {
+			if rc, ok := a.validSavedRect(a.cfg.MiniRect, a.S(200), a.S(50)); !ok || rc.Right < 0 {
+				_ = rc
+			}
+		}
+	} else {
+		style, _, _ = pGetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle))
+	}
 	var cw, ch int32
 	var z uintptr
 	if mode == "compact" {
@@ -164,6 +183,16 @@ func (a *App) volFromX(x int32) int {
 }
 
 func (a *App) onMouseDown(x, y int32) {
+	if a.mode == "dock" {
+		a.dockDrag = true
+		a.dockMoved = false
+		pt := getCursorPos()
+		rc := a.currentWinRect()
+		a.dockOffX = pt.X - rc.Left
+		a.dockOffY = pt.Y - rc.Top
+		pSetCapture.Call(a.hwnd)
+		return
+	}
 	if !a.hasOverlay() {
 		if a.st.Current != nil && a.seekRect.Right > a.seekRect.Left && hitTestRect(a.seekRect, x, y) {
 			a.dragKind = "seek"
@@ -190,6 +219,18 @@ func (a *App) onMouseDown(x, y int32) {
 }
 
 func (a *App) onMouseMove(x, y int32) {
+	if a.mode == "dock" && a.dockDrag {
+		pt := getCursorPos()
+		rc := a.currentWinRect()
+		nx, ny := pt.X-a.dockOffX, pt.Y-a.dockOffY
+		if !a.dockMoved && (abs32(nx-rc.Left) > a.S(3) || abs32(ny-rc.Top) > a.S(3)) {
+			a.dockMoved = true
+		}
+		if a.dockMoved {
+			pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+		}
+		return
+	}
 	if a.dragKind == "seek" {
 		a.dragPreview = a.seekMsFromX(x)
 		a.invalidate()
@@ -215,6 +256,16 @@ func (a *App) onMouseMove(x, y int32) {
 }
 
 func (a *App) onMouseUp(x, y int32) {
+	if a.mode == "dock" && a.dockDrag {
+		a.dockDrag = false
+		pReleaseCapture.Call()
+		if !a.dockMoved {
+			a.setMode("compact")
+		} else {
+			a.snapDockAfterDrag()
+		}
+		return
+	}
 	kind := a.dragKind
 	if kind == "" {
 		return
@@ -277,8 +328,38 @@ func (a *App) trayData(flags uint32) NOTIFYICONDATAW {
 		UCallbackMessage: wmAppTray,
 		HIcon:            a.hIcon,
 	}
-	copyUTF16(n.SzTip[:], "蟹Bro · KOOK Music")
+	tip := a.trayTip
+	if tip == "" {
+		tip = "蟹Bro · KOOK Music"
+	}
+	copyUTF16(n.SzTip[:], tip)
 	return n
+}
+
+// 托盘悬停显示当前歌名（仅在文本变化时发 NIM_MODIFY）
+func (a *App) updateTrayTipFor(s *State) {
+	tip := "蟹Bro · 空闲"
+	if s.Current != nil {
+		state := "播放中"
+		if s.Paused {
+			state = "已暂停"
+		}
+		tip = "蟹Bro · " + state + " · " + s.Current.Title
+		if ar := ptrStr(s.Current.Artist); ar != "" {
+			tip += " - " + ar
+		}
+	}
+	if len([]rune(tip)) > 120 {
+		tip = string([]rune(tip)[:120])
+	}
+	if tip == a.trayTip {
+		return
+	}
+	a.trayTip = tip
+	if a.trayAdded {
+		n := a.trayData(nifTip)
+		pShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+	}
 }
 
 func (a *App) addTray() {
@@ -440,6 +521,9 @@ func (a *App) snapCompactToEdge() {
 
 // 指针是否悬停在可点击元素上（用于手型光标）
 func (a *App) pointerClickable(x, y int32) bool {
+	if a.mode == "dock" {
+		return true
+	}
 	if !a.hasOverlay() {
 		if a.st.Current != nil && hitTestRect(a.seekRect, x, y) {
 			return true
@@ -458,4 +542,108 @@ func (a *App) pointerClickable(x, y int32) bool {
 		}
 	}
 	return false
+}
+
+
+// ---------------- 超小停靠图标（dock）与主窗口贴边 ----------------
+
+func (a *App) enterDock() {
+	if a.hwnd == 0 || a.mode == "dock" {
+		return
+	}
+	if a.mode == "compact" {
+		a.rememberRectForMode()
+	} else {
+		a.rememberRectForMode()
+	}
+	rc := a.currentWinRect()
+	wa := workAreaFor(rc)
+	a.mode = "dock"
+	dw := a.S(60)
+	sideLeft := (rc.Left + rc.Right) < (wa.Left + wa.Right)
+	var x int32
+	if sideLeft {
+		x = wa.Left + a.S(4)
+	} else {
+		x = wa.Right - dw - a.S(4)
+	}
+	y := rc.Top
+	if y < wa.Top+a.S(4) {
+		y = wa.Top + a.S(4)
+	}
+	if y+dw > wa.Bottom-a.S(4) {
+		y = wa.Bottom - dw - a.S(4)
+	}
+	pSetWindowLongPtrW.Call(a.hwnd, iptr(gwlpStyle), uintptr(wsPopup))
+	rgn, _, _ := pCreateRoundRectRgn.Call(0, 0, uintptr(dw+1), uintptr(dw+1), uintptr(a.S(16)), uintptr(a.S(16)))
+	pSetWindowRgn.Call(a.hwnd, rgn, 1)
+	pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(x), uintptr(y), uintptr(dw), uintptr(dw), swpFrameChanged|swpShowWindow|swpNoActivate)
+	a.cfg.DockRect = []int32{x, y, dw, dw}
+	_ = saveConfig(a.cfg)
+	a.updateTimer()
+	a.invalidate()
+}
+
+func (a *App) snapDockAfterDrag() {
+	rc := a.currentWinRect()
+	wa := workAreaFor(rc)
+	w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+	sideLeft := (rc.Left + rc.Right) < (wa.Left + wa.Right)
+	var x int32
+	if sideLeft {
+		x = wa.Left + a.S(4)
+	} else {
+		x = wa.Right - w - a.S(4)
+	}
+	y := rc.Top
+	if y < wa.Top+a.S(4) {
+		y = wa.Top + a.S(4)
+	}
+	if y+h > wa.Bottom-a.S(4) {
+		y = wa.Bottom - h - a.S(4)
+	}
+	pSetWindowPos.Call(a.hwnd, hwndTopMost, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+	a.cfg.DockRect = []int32{x, y, w, h}
+	_ = saveConfig(a.cfg)
+}
+
+// 迷你条拖动结束：一直拖到左右最边上 → 变成超小停靠图标；否则按 24dp 贴边吸附
+func (a *App) afterCompactDrag() {
+	if a.mode != "compact" {
+		return
+	}
+	rc := a.currentWinRect()
+	wa := workAreaFor(rc)
+	if abs32(rc.Left-wa.Left) <= a.S(6) || abs32(wa.Right-rc.Right) <= a.S(6) {
+		a.enterDock()
+		return
+	}
+	a.snapCompactToEdge()
+}
+
+// 主窗口拖动结束：靠近左/右/上边 12dp 自动对齐屏幕边缘（未最大化时）
+func (a *App) snapMainToEdge() {
+	if a.mode != "main" {
+		return
+	}
+	if z, _, _ := pIsZoomed.Call(a.hwnd); z != 0 {
+		return
+	}
+	rc := a.currentWinRect()
+	wa := workAreaFor(rc)
+	th := a.S(12)
+	nx, ny := rc.Left, rc.Top
+	if abs32(rc.Left-wa.Left) <= th {
+		nx = wa.Left
+	} else if abs32(wa.Right-rc.Right) <= th {
+		nx = wa.Right - (rc.Right - rc.Left)
+	}
+	if abs32(rc.Top-wa.Top) <= th {
+		ny = wa.Top
+	} else if abs32(wa.Bottom-rc.Bottom) <= th {
+		ny = wa.Bottom - (rc.Bottom - rc.Top)
+	}
+	if nx != rc.Left || ny != rc.Top {
+		pSetWindowPos.Call(a.hwnd, 0, uintptr(nx), uintptr(ny), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+	}
 }

@@ -267,7 +267,9 @@ func (a *App) paintWindow(hdc uintptr, dirty RECT) {
 
 	a.seekRect = RECT{}
 	a.volRect = RECT{}
-	if a.mode == "compact" {
+	if a.mode == "dock" {
+		a.paintDock(mdc, w, h)
+	} else if a.mode == "compact" {
 		a.paintCompact(mdc, w, h)
 	} else if a.onboarding {
 		a.paintOnboarding(mdc, w, h)
@@ -634,6 +636,58 @@ func (a *App) paintToast(hdc uintptr, w, h int32) {
 	_ = tw
 }
 
+// 超小停靠图标：封面铺满 + 底部细进度 + 状态小点
+func (a *App) paintDock(hdc uintptr, w, h int32) {
+	a.seekRect = RECT{}
+	a.volRect = RECT{}
+	cur := a.st.Current
+	url := ""
+	if cur != nil && cur.CoverURL != nil {
+		url = *cur.CoverURL
+	}
+	if url != "" {
+		a.ensureCover(url)
+	}
+	a.fill(hdc, RECT{0, 0, w, h}, cPanel3)
+	// 圆形/圆角裁切由窗口 region 完成，这里直接铺满
+	if url != "" {
+		a.drawCover(hdc, RECT{0, 0, w, h}, url, 0)
+	} else {
+		a.fill(hdc, RECT{0, 0, w, h}, cPanel2)
+		a.icon(hdc, "\uE8D6", w/2, h/2-a.S(3), "iconLg", cAccent)
+	}
+	// 底部进度条
+	dur := int64(0)
+	if cur != nil && cur.DurationMs != nil {
+		dur = *cur.DurationMs
+	}
+	pct := 0.0
+	if dur > 0 {
+		pct = float64(a.positionMs()) / float64(dur)
+	}
+	barBg := RECT{0, h - a.S(5), w, h}
+	fillRectColor(hdc, barBg, colorHex(0x0b1117))
+	if pct > 0 {
+		if pct > 1 {
+			pct = 1
+		}
+		fillRectColor(hdc, RECT{0, h - a.S(5), int32(float64(w) * pct), h}, colorHex(cAccent))
+	}
+	// 播放状态小点（右上）
+	dot := RECT{}
+	dotColor := uint32(cWarn)
+	if cur != nil && !a.st.Paused && a.wsStatus == "online" {
+		dotColor = cAccent
+	} else if cur == nil {
+		dotColor = cFaint
+	}
+	_ = dot
+	fillCircle(hdc, w-a.S(9), a.S(9), a.S(4), colorHex(0x0b1117))
+	fillCircle(hdc, w-a.S(9), a.S(9), a.S(2), colorHex(dotColor))
+	a.progressRect = RECT{0, h - a.S(10), w, h}
+	a.syncEdit(RECT{}, false, "", a.editMode)
+}
+
 func (a *App) paintCompact(hdc uintptr, w, h int32) {
 	p := a.S(10)
 	cur := a.st.Current
@@ -803,6 +857,29 @@ func (a *App) paintSettings(hdc uintptr, w, h int32) {
 	}
 	bR = RECT{rowR.Right - a.S(78), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
 	a.button(hdc, bR, lab, "settings_hotkey", 0, "border")
+
+	rowY += rowH
+	rowR = RECT{p, rowY, w - p, rowY + rowH - a.S(8)}
+	a.round(hdc, rowR, 10, cPanel)
+	a.text(hdc, "媒体键控制", RECT{rowR.Left + a.S(12), rowR.Top + a.S(6), rowR.Right - a.S(78), rowR.Top + a.S(26)}, "text", cText, dtSingleLine|dtVCenter|dtLeft)
+	a.text(hdc, "键盘播放/上一首/下一首（可能占用其他播放器）", RECT{rowR.Left + a.S(12), rowR.Top + a.S(26), rowR.Right - a.S(78), rowR.Bottom - a.S(4)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	lab = "已关闭"
+	if a.cfg.mediaKeysEnabled() {
+		lab = "已开启"
+	}
+	bR = RECT{rowR.Right - a.S(78), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
+	a.button(hdc, bR, lab, "settings_mediakeys", 0, "border")
+
+	rowY += rowH
+	rowR = RECT{p, rowY, w - p, rowY + rowH - a.S(8)}
+	a.round(hdc, rowR, 10, cPanel)
+	a.text(hdc, "开机自动启动", RECT{rowR.Left + a.S(12), rowR.Top, rowR.Right - a.S(78), rowR.Bottom}, "text", cText, dtSingleLine|dtVCenter|dtLeft)
+	lab = "已关闭"
+	if a.autoStart {
+		lab = "已开启"
+	}
+	bR = RECT{rowR.Right - a.S(78), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
+	a.button(hdc, bR, lab, "settings_autostart", 0, "border")
 
 	rowY += rowH
 	rowR = RECT{p, rowY, w - p, rowY + rowH - a.S(8)}
