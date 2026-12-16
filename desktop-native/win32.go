@@ -61,6 +61,7 @@ var (
 	pGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
 	pSetProcessDpiAwareCtx = user32.NewProc("SetProcessDpiAwarenessContext")
 	pIsWindowVisible       = user32.NewProc("IsWindowVisible")
+	pIsIconic              = user32.NewProc("IsIconic")
 	pSetCursor             = user32.NewProc("SetCursor")
 	pLoadCursor            = user32.NewProc("LoadCursorW")
 	pFindWindowW           = user32.NewProc("FindWindowW")
@@ -111,6 +112,7 @@ const (
 	wmSize        = 0x0005
 	wmPaint       = 0x000F
 	wmClose       = 0x0010
+	wmShowWindow  = 0x0018
 	wmEraseBkgnd  = 0x0014
 	wmSetCursor   = 0x0020
 	wmGetMinMax   = 0x0024

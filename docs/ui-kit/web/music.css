@@ -1,0 +1,37 @@
+.km {
+  --accent:#68e4c0;
+  --muted:#a7b5c8;
+  --line:#303b4b;
+  background:#10151e;
+  color:#f3f7fc;
+  font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;
+  padding:clamp(14px,4vw,36px);
+  color-scheme:dark;
+  border-radius:16px;
+  min-width:0;
+}
+.km .km-header,.km .km-row,.km .km-controls {
+  display:flex;align-items:center;gap:12px;
+}
+.km .km-header {justify-content:space-between;flex-wrap:wrap}
+.km .km-logo {display:inline-block;color:var(--accent);letter-spacing:2px;font-weight:800}
+.km .km-meta {color:var(--muted);font-size:14px}
+.km .km-panel {background:#192230;border:1px solid var(--line);border-radius:12px;padding:clamp(14px,3vw,26px);margin:22px 0}
+.km .km-title {margin:6px 0;font-size:clamp(22px,4vw,32px);line-height:1.3;overflow-wrap:anywhere}
+.km .km-controls {margin-top:20px;flex-wrap:wrap;gap:8px}
+.km .km-btn {font:inherit;font-weight:600;border:1px solid #425166;border-radius:8px;background:#253143;color:inherit;padding:8px 14px;min-height:44px;cursor:pointer}
+.km .km-primary {background:var(--accent);border-color:transparent;color:#082921}
+.km .km-btn:hover:enabled {border-color:white}
+.km .km-btn:focus-visible {outline:3px solid white;outline-offset:2px}
+.km .km-btn:disabled {opacity:.55;cursor:default}
+.km .km-track {margin:22px 0 6px;background:#344255;height:5px;overflow:hidden;border-radius:4px}
+.km .km-fill {height:100%;background:var(--accent);transform-origin:left;transform:scaleX(0)}
+.km .km-time {font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+.km .km-list {padding:0;margin:8px 0 0;max-height:45vh;overflow:auto}
+.km .km-row {padding:12px 6px;border-top:1px solid var(--line)}
+.km .km-name {flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.km .km-active {color:var(--accent)}
+@media(max-width:480px){
+  .km .km-btn {flex:1;padding:7px 4px}
+  .km .km-row {gap:8px}
+}

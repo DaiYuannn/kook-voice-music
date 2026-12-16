@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KOOK 音乐 · 离线预览</title>
+<link rel="stylesheet" href="music.css">
+<body style="background:#0b1017;margin:0">
+<main class="km" style="max-width:780px;margin:4vh auto">
+  <header class="km-header"><span class="km-logo">▮▥▮　KOOK MUSIC</span><span class="km-meta">离线预览 · 无音频</span></header>
+  <section class="km-panel">
+    <span class="km-meta" id="status">已暂停</span>
+    <h1 class="km-title" data-km="title"></h1>
+    <div class="km-meta" data-km="artist"></div>
+    <div class="km-track" aria-hidden="true"><div class="km-fill" data-km="fill"></div></div>
+    <div class="km-header km-time"><span data-km="elapsed"></span><span data-km="total"></span></div>
+    <div class="km-controls">
+      <button class="km-btn" id="prev">上一首</button>
+      <button class="km-btn km-primary" id="play">播放</button>
+      <button class="km-btn" id="next">下一首</button>
+    </div>
+  </section>
+  <div class="km-header"><strong>播放队列</strong><span class="km-meta">3 首</span></div>
+  <ol class="km-list">
+    <li class="km-row"><span>01</span><span class="km-name">沿海夜车</span><span class="km-time">3:42</span></li>
+    <li class="km-row"><span>02</span><span class="km-name">凌晨四点的天台</span><span class="km-time">4:05</span></li>
+    <li class="km-row"><span>03</span><span class="km-name">雾中来信</span><span class="km-time">2:58</span></li>
+  </ol>
+</main>
+<script src="music.js"></script>
+<script>
+// Demo only. Never copy this timer into production.
+const view = createKookView(document.querySelector('.km'));
+const rows = [...document.querySelectorAll('.km-row')];
+const byId = id => document.getElementById(id);
+let index = 0, position = 78, timer = null;
+function render() {
+  view.update({title:rows[index].children[1].textContent, artist:['南岸','天光乐队','一川'][index],
+    duration:[222,245,178][index], position});
+}
+function skip(step) {
+  index = (index + step + 3) % 3;
+  if (step) position = 0;
+  rows.forEach((row,i)=>row.classList.toggle('km-active',i===index));
+  render();
+}
+byId('next').onclick = ()=>skip(1);
+byId('prev').onclick = ()=>skip(-1);
+byId('play').onclick = ()=>{
+  if (timer) { clearInterval(timer); timer=null; }
+  else timer=setInterval(()=> ++position >= [222,245,178][index] ? skip(1) : render(),1000);
+  byId('play').textContent=timer?'暂停':'播放';
+  byId('status').textContent=timer?'正在播放':'已暂停';
+};
+skip(0);
+</script></html>

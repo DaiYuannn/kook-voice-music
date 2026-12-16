@@ -78,7 +78,17 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	case wmEraseBkgnd:
 		return 1
 	case wmSize:
-		a.invalidate()
+		a.updateTimer()
+		if wparam != 1 { // 非最小化才重绘（SIZE_MINIMIZED=1）
+			a.invalidate()
+		}
+		return 0
+	case wmShowWindow:
+		if wparam != 0 {
+			a.onShownOrRestored()
+		} else {
+			a.updateTimer()
+		}
 		return 0
 	case wmGetMinMax:
 		if a.mode != "compact" && lparam != 0 {
@@ -89,7 +99,7 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	case wmTimer:
 		switch wparam {
 		case 1:
-			if a.timerOn {
+			if a.timerOn && a.uiActive() {
 				if a.progressRect.Right > a.progressRect.Left {
 					r := a.progressRect
 					pInvalidateRect.Call(hwnd, uintptr(unsafe.Pointer(&r)), 0)
@@ -223,6 +233,7 @@ func main() {
 		coverBusy:    map[string]bool{},
 		coverBad:     map[string]bool{},
 		searchMap:    map[string]searchEntry{},
+		needFull:     true,
 	}
 	a.cfg = loadConfig()
 	gApp = a
@@ -305,6 +316,8 @@ func main() {
 	}
 
 	pShowWindow.Call(hwnd, swShow)
+	// WM_SHOWWINDOW 回调时窗口尚未真正可见，InvalidateRect 可能被忽略；显示后再强制无效化并重绘首帧
+	a.onShownOrRestored()
 	pUpdateWindow.Call(hwnd)
 	if a.mode != "compact" && !a.hasOverlay() {
 		pSetFocus.Call(hEdit)

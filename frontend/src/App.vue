@@ -46,7 +46,7 @@ async function submitToken() {
       </div>
     </div>
 
-    <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1020]/80 backdrop-blur">
+    <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1020]">
       <div class="mx-auto flex h-14 w-full max-w-[1500px] items-center gap-3 px-4">
         <div class="flex items-center gap-2">
           <span class="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-indigo-500 to-sky-400 text-sm font-bold text-white">K</span>

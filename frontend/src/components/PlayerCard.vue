@@ -1,19 +1,39 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePlayerStore } from '../store'
 import { fmtTime, sourceLabel } from '../format'
 
 const store = usePlayerStore()
 const now = ref(Date.now())
 let timer: number | undefined
-onMounted(() => {
-  timer = window.setInterval(() => (now.value = Date.now()), 250)
-})
-onUnmounted(() => window.clearInterval(timer))
 
 const snap = computed(() => store.snapshot)
 const cur = computed(() => snap.value?.current ?? null)
 const playing = computed(() => !!cur.value && !snap.value?.paused)
+
+// 仅在「播放中且页面可见」时刷新进度（暂停/隐藏页面零定时器）
+function syncTimer() {
+  const want = playing.value && !document.hidden
+  if (want && timer === undefined) {
+    timer = window.setInterval(() => (now.value = Date.now()), 250)
+  } else if (!want && timer !== undefined) {
+    window.clearInterval(timer)
+    timer = undefined
+  }
+}
+function onVisibility() {
+  if (!document.hidden) now.value = Date.now()
+  syncTimer()
+}
+watch(playing, syncTimer, { immediate: true })
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  if (timer !== undefined) {
+    window.clearInterval(timer)
+    timer = undefined
+  }
+})
 
 const positionMs = computed(() => {
   const s = snap.value
@@ -87,7 +107,7 @@ function onVolCommit(e: Event) {
         </svg>
       </div>
       <span
-        class="absolute left-3 top-3 rounded-full bg-black/50 px-2.5 py-0.5 text-[11px] backdrop-blur"
+        class="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px]"
         :class="playing ? 'text-emerald-300' : 'text-slate-300'"
       >
         {{ playing ? '播放中' : cur ? '已暂停' : '空闲' }}
@@ -117,7 +137,7 @@ function onVolCommit(e: Event) {
           class="h-1.5 w-full overflow-hidden rounded-full bg-white/10 transition-[height] group-hover:h-2"
           :class="dragging ? '!h-2' : ''"
         >
-          <div class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-sky-300 transition-[width] duration-150" :style="{ width: pct + '%' }"></div>
+          <div class="h-full rounded-full bg-gradient-to-r from-indigo-400 to-sky-300" :style="{ width: pct + '%' }"></div>
         </div>
         <span
           v-if="seekable"

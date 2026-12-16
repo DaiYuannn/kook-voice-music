@@ -1,0 +1,12 @@
+QWidget#kmPanel {background:#10151e; color:#f3f7fc}
+#kmPanel QLabel {color:#f3f7fc}
+#kmPanel QLabel#kmTitle {font-size:18pt; font-weight:bold}
+#kmPanel QLabel#kmArtist {color:#a7b5c8}
+#kmPanel QPushButton {background:#253143; color:#f3f7fc; border:1px solid #425166; border-radius:7px; min-height:30px; padding:5px 12px}
+#kmPanel QPushButton#kmPlay {background:#68e4c0; color:#082921}
+#kmPanel QPushButton:hover, #kmPanel QPushButton:focus {border-color:white}
+#kmPanel QPushButton:disabled {background:#303b4b; color:#a7b5c8}
+#kmPanel QListWidget {background:#192230;color:#f3f7fc;border:1px solid #303b4b;selection-background-color:#305750;selection-color:white}
+#kmPanel QListWidget::item {padding:7px}
+#kmPanel QProgressBar {background:#344255;border:none;color:#fff}
+#kmPanel QProgressBar::chunk {background:#68e4c0}

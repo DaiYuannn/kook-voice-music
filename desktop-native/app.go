@@ -88,6 +88,7 @@ type App struct {
 	mu      sync.Mutex
 
 	timerOn    bool
+	needFull   bool
 	trayAdded  bool
 	trayBalloon bool
 	hIcon      uintptr
@@ -128,9 +129,15 @@ func (a *App) drain() {
 }
 
 func (a *App) invalidate() {
-	if a.hwnd != 0 {
-		pInvalidateRect.Call(a.hwnd, 0, 0)
+	if a.hwnd == 0 {
+		return
 	}
+	// 隐藏到托盘/最小化时不触发无意义重绘；恢复显示时由 onShownOrRestored 全量补一帧
+	if !a.uiActive() {
+		a.needFull = true
+		return
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
 }
 
 func (a *App) toast(text string) {
@@ -158,19 +165,46 @@ func (a *App) applyState(s *State) {
 			a.toast(*s.Notice)
 		}
 	}
-	// 定时刷新进度条：仅在播放中
-	needTimer := s.Current != nil && !s.Paused
-	if needTimer && !a.timerOn {
-		pSetTimer.Call(a.hwnd, 1, 250, 0)
-		a.timerOn = true
-	} else if !needTimer && a.timerOn {
-		pKillTimer.Call(a.hwnd, 1)
-		a.timerOn = false
-	}
+	// 定时刷新进度条：仅「播放中 且 窗口可见未最小化」才走每秒一次定时器
+	a.updateTimer()
 	if s.Current != nil && s.Current.CoverURL != nil && *s.Current.CoverURL != "" {
 		a.ensureCover(*s.Current.CoverURL)
 	}
 	a.invalidate()
+}
+
+// uiActive：窗口可见且未最小化（否则不重绘、停进度定时器）
+func (a *App) uiActive() bool {
+	if a.hwnd == 0 {
+		return false
+	}
+	if v, _, _ := pIsWindowVisible.Call(a.hwnd); v == 0 {
+		return false
+	}
+	if ic, _, _ := pIsIconic.Call(a.hwnd); ic != 0 {
+		return false
+	}
+	return true
+}
+
+// updateTimer：按整秒（1000ms）刷新进度；不在播放 / 隐藏到托盘 / 最小化时零定时器。
+func (a *App) updateTimer() {
+	want := a.hwnd != 0 && a.st.Current != nil && !a.st.Paused && a.uiActive()
+	if want && !a.timerOn {
+		pSetTimer.Call(a.hwnd, 1, 1000, 0)
+		a.timerOn = true
+	} else if !want && a.timerOn {
+		pKillTimer.Call(a.hwnd, 1)
+		a.timerOn = false
+	}
+}
+
+func (a *App) onShownOrRestored() {
+	a.updateTimer()
+	a.needFull = false
+	if a.hwnd != 0 {
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}
 }
 
 func (a *App) serverNow() int64 { return nowMs() + a.skew }

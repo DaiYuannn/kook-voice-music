@@ -121,7 +121,8 @@ npm run build                          # 产物 frontend/dist
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 服务器准备、反向代理、TLS、systemd、发布脚本、回滚 |
 | [docs/MAINTENANCE.md](docs/MAINTENANCE.md) | 日志、缓存、备份、排障（含平台风控说明）、接口失效时的修法 |
 | [docs/SECURITY.md](docs/SECURITY.md) | 无鉴权模式的风险、Cookie 与凭证管理、不要提交的文件清单 |
-| [docs/DESKTOP_PLAN.md](docs/DESKTOP_PLAN.md) | 桌面端重做方案（Wails/WebView2 单窗口 + 原生迷你条、首启引导、移除 PiP） |
+| [docs/DESKTOP_PLAN.md](docs/DESKTOP_PLAN.md) | 桌面端方案与实现基线（原生 Go+Win32 单窗口，已落地） |
+| [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | 网页/原生界面重构的性能硬约束、配色方向与验收清单（含 docs/ui-kit 参考包说明） |
 
 ## KOOK 指令
 
