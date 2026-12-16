@@ -122,6 +122,7 @@ const (
 	wmExitSizeMove = 0x0232
 	wmWindowPosChanging = 0x0046
 	wmMoving = 0x0216
+	wmEnterSizeMove = 0x0231
 	wmGetMinMax   = 0x0024
 	wmCommand     = 0x0111
 	wmTimer       = 0x0113

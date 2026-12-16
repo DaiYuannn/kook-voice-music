@@ -122,6 +122,10 @@ type App struct {
 	dockMoved bool
 	dockOffX  int32
 	dockOffY  int32
+	// 主窗口拖动时的光标方向跟踪（用于磁吸：朝边缘移动才吸，反向移动立即脱离）
+	mainMoveTrack bool
+	mainMoveLastX int32
+	mainMoveLastY int32
 	// 迷你条/弹窗拖动
 	winDrag      bool
 	winDragMoved bool

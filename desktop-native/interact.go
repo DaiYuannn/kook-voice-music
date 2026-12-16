@@ -845,23 +845,28 @@ func (a *App) afterCompactDrag() {
 	a.snapCompactToEdge()
 }
 
-// snapMainRect：主窗口靠近工作区上/下/左/右边缘 16dp 内对齐贴边（只改位置，不改尺寸）。
-func (a *App) snapMainRect(rc *RECT) {
+// snapMainRect：主窗口靠近工作区上/下/左/右边缘 16dp 内贴边（只改位置，不改尺寸）。
+// dx/dy 为本次拖动光标位移方向：只在朝边缘移动时吸附，反向移动立即脱离，
+// 避免窗口被吸住后拖不走（dx=dy=0 用于松手时的兜底吸附）。
+func (a *App) snapMainRect(rc *RECT, dx, dy int32) {
+	a.snapMainRectTh(rc, dx, dy, a.S(16))
+}
+
+func (a *App) snapMainRectTh(rc *RECT, dx, dy, th int32) {
 	if rc == nil {
 		return
 	}
 	wa := workAreaFor(*rc)
-	th := a.S(16)
 	w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
 	nx, ny := rc.Left, rc.Top
-	if abs32(nx-wa.Left) <= th {
+	if abs32(nx-wa.Left) <= th && dx <= 0 {
 		nx = wa.Left
-	} else if abs32(wa.Right-(nx+w)) <= th {
+	} else if abs32(wa.Right-(nx+w)) <= th && dx >= 0 {
 		nx = wa.Right - w
 	}
-	if abs32(ny-wa.Top) <= th {
+	if abs32(ny-wa.Top) <= th && dy <= 0 {
 		ny = wa.Top
-	} else if abs32(wa.Bottom-(ny+h)) <= th {
+	} else if abs32(wa.Bottom-(ny+h)) <= th && dy >= 0 {
 		ny = wa.Bottom - h
 	}
 	rc.Left, rc.Top = nx, ny
@@ -878,7 +883,7 @@ func (a *App) snapMainToEdge() {
 	}
 	rc := a.currentWinRect()
 	before := rc
-	a.snapMainRect(&rc)
+	a.snapMainRectTh(&rc, 0, 0, a.S(4))
 	if rc.Left != before.Left || rc.Top != before.Top {
 		pSetWindowPos.Call(a.hwnd, 0, uintptr(rc.Left), uintptr(rc.Top), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 	}

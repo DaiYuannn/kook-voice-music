@@ -283,11 +283,27 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		a.releaseTaskbar()
 		pPostQuitMessage.Call(0)
 		return 0
+	case wmEnterSizeMove:
+		if a.mode == "main" {
+			pt := getCursorPos()
+			a.mainMoveTrack = true
+			a.mainMoveLastX, a.mainMoveLastY = pt.X, pt.Y
+		}
+		return 0
 	case wmMoving:
-		// 主窗口拖动中：靠近工作区边缘 16dp 内实时磁吸贴边（不改变窗口尺寸）
+		// 主窗口拖动中：朝边缘移动且距工作区边缘 16dp 内时磁吸贴边；
+		// 反向移动立即脱离（不会黏住拖不走），且不改窗口尺寸。
 		if lparam != 0 && a.mode == "main" {
+			pt := getCursorPos()
+			var dx, dy int32
+			if a.mainMoveTrack {
+				dx = pt.X - a.mainMoveLastX
+				dy = pt.Y - a.mainMoveLastY
+			}
+			a.mainMoveTrack = true
+			a.mainMoveLastX, a.mainMoveLastY = pt.X, pt.Y
 			rc := (*RECT)(unsafe.Pointer(lparam))
-			a.snapMainRect(rc)
+			a.snapMainRect(rc, dx, dy)
 			return 1
 		}
 		return 0
@@ -296,6 +312,7 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 		if a.mode == "compact" {
 			a.afterCompactDrag()
 		} else if a.mode == "main" {
+			a.mainMoveTrack = false
 			a.snapMainToEdge()
 			a.rememberRectForMode()
 			_ = saveConfig(a.cfg)
