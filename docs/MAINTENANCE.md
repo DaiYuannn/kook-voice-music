@@ -124,4 +124,5 @@ Toast 会写明原因（来自引擎 `notice`）：
 - **KOOK 面板卡片**：`KOOK_MUSIC_PANEL_CHANNEL_ID` 限定可用频道（建议在「点歌」频道（`KOOK_MUSIC_PANEL_CHANNEL_ID`））；频道里发 `面板` 或 `遥控器`。收不到卡片/按钮没反应：确认 Bot 有发消息权限、卡片消息能力可用、日志无 `KOOK 回复失败`；`journalctl` 关键字 `KOOK 控制面板已就绪`、`面板同步失败`。重复发 `面板` 会更新/复用同一条消息；旧消息被手动删除后重发一次即可。
 - **`搜歌 歌名`**：临时选歌卡 2 分钟有效、仅发起者可见、只能点一次；过期重新发指令。
 - **桌面 EXE（CrabBro）**：源码在 `desktop/`，Go 1.24+ 编译：`go build -buildvcs=false -trimpath -ldflags="-H windowsgui -s -w" -o CrabBro.exe .`。运行需指定服务器：`CrabBro.exe --server https://<站点>` 或环境变量 `CRABBRO_SERVER` 或 `%APPDATA%\CrabBro\config.json`。依赖系统 Edge/Chrome；未签名会有 SmartScreen 提示。
-- **缓存默认 5 GiB**：`KOOK_MUSIC_CACHE_MAX_BYTES=5368709120`；空闲离房仍会全部清空。
+- **缓存默认 5 GiB**：`KOOK_MUSIC_CACHE_MAX_BYTES=5368709120`；空闲离房仍会全部清空；同一曲并发只下一次（单键锁）。
+- **CPU 调节**：`KOOK_MUSIC_OPUS_COMPLEXITY`（默认 4，可 0–10；越小越省 CPU）；FFmpeg 固定单线程 `-threads 1`。

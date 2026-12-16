@@ -321,7 +321,10 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
-        .arg("-nostdin");
+        .arg("-nostats")
+        .arg("-nostdin")
+        .arg("-threads")
+        .arg("1");
     if start_ms > 300 {
         // 输入侧快速 seek（FFmpeg 会定位到最近关键帧后解码丢弃至目标位置）
         cmd.arg("-ss").arg(format!("{:.3}", start_ms as f64 / 1000.0));
@@ -390,7 +393,7 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     };
     let _ = enc.set_bitrate(opus::Bitrate::Bits(bitrate));
     let _ = enc.set_vbr(false);
-    let _ = enc.set_complexity(5);
+    let _ = enc.set_complexity(st.cfg.opus_complexity.clamp(0, 10) as i32);
     let _ = enc.set_inband_fec(false);
 
     let ssrc: u32 = info.audio_ssrc.parse().unwrap_or(1111);

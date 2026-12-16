@@ -70,6 +70,7 @@ func main() {
 	upstream, _ := url.Parse(site + "/ws")
 	proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 		target := *upstream
+		target.RawQuery = pr.In.URL.RawQuery // 透传 ?token=
 		pr.Out.URL = &target
 		pr.Out.Host = upstream.Host
 		pr.Out.Header.Del("Cookie")
@@ -82,7 +83,15 @@ func main() {
 	var connected atomic.Int64
 	var last atomic.Int64
 	last.Store(time.Now().Unix())
-	routes := map[string]string{"state": "GET", "search": "GET", "url/resolve": "POST", "queue": "POST", "player/play": "POST", "player/pause": "POST", "player/skip": "POST", "player/volume": "PUT", "player/seek": "PUT"}
+	// 白名单：key = "<api路径>|<方法>"；queue/{id} DELETE、accounts/* 另按前缀放行
+	routes := map[string]bool{
+		"state|GET": true, "stats|GET": true, "search|GET": true, "url/resolve|POST": true,
+		"queue|POST": true, "queue|DELETE": true, "queue/reorder|PATCH": true,
+		"player/play|POST": true, "player/pause|POST": true, "player/skip|POST": true,
+		"player/stop|POST": true, "player/seek|PUT": true, "player/volume|PUT": true,
+		"player/mode|PUT": true, "player/leave-voice|POST": true, "history|GET": true,
+		"accounts|GET": true, "cache/evict|POST": true,
+	}
 	http.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
@@ -116,7 +125,14 @@ func main() {
 			last.Store(time.Now().Unix())
 			return
 		}
-		if r.Header.Get("X-Remote") != "1" || routes[p] != r.Method {
+		allowed := routes[p+"|"+r.Method]
+		if !allowed && r.Method == http.MethodDelete && strings.HasPrefix(p, "queue/") && p != "queue/reorder" {
+			allowed = true
+		}
+		if !allowed && strings.HasPrefix(p, "accounts/") && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+			allowed = true
+		}
+		if r.Header.Get("X-Remote") != "1" || !allowed {
 			http.NotFound(w, r)
 			return
 		}
@@ -135,6 +151,9 @@ func main() {
 		}
 		if v := r.Header.Get("X-Player-Revision"); v != "" {
 			req.Header.Set("X-Player-Revision", v)
+		}
+		if v := r.Header.Get("X-Access-Token"); v != "" {
+			req.Header.Set("X-Access-Token", v)
 		}
 		res, err := client.Do(req)
 		if err != nil {

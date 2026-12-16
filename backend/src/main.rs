@@ -140,16 +140,16 @@ fn build_router(state: AppState) -> Router {
 
 /// 缓存策略：hash 静态资源强缓存（重复访问 0 服务器流量），其余（HTML/API/WS）no-cache。
 async fn cache_headers(req: Request, next: Next) -> Response {
-    let is_asset = req.uri().path().starts_with("/assets/");
+    let path = req.uri().path();
+    let cc = if path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else if path.starts_with("/api/") {
+        "no-store"
+    } else {
+        "no-cache, must-revalidate"
+    };
     let mut resp = next.run(req).await;
-    resp.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(if is_asset {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache, must-revalidate"
-        }),
-    );
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
     resp
 }
 

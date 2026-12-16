@@ -81,6 +81,7 @@ pub async fn stats(State(st): State<AppState>) -> Json<Value> {
         "cache_max_bytes": st.cfg.cache_max_bytes,
         "voice_idle_leave_secs": st.cfg.voice_idle_leave_secs,
         "access_token_enabled": st.cfg.access_token.is_some(),
+        "opus_complexity": st.cfg.opus_complexity,
         "kook_bot": crate::kook::status_snapshot().await,
         "engine": crate::engine::status_snapshot().await,
         "server_time_ms": now_ms(),

@@ -45,6 +45,7 @@ const root=document.querySelector("main"), $=id=>id==="app"?root:root.querySelec
 const time=n=>Math.floor(n/60000)+':'+String(Math.floor(n/1000)%60).padStart(2,'0')
 const source=s=>({qq_music:'QQ 音乐',qq:'QQ 音乐',netease:'网易云音乐',bilibili:'哔哩哔哩',local:'本地'})[s]||s||'KOOK'
 let snap,results=null,busy=false,login=false,previous=20,notice='',drag='',track='',seq=0,online=false
+try{var token=localStorage.getItem('km_access_token')||''}catch{var token=''}
 let reconnect,live=false,ws,retry=1000,synced=0,dragRevision
 const searchCache=new Map()
 async function findSongs(q){
@@ -60,14 +61,14 @@ async function findSongs(q){
 }
 async function api(path,data,revision=snap?.revision){
  let guard=path.startsWith('player/')&&revision!=null?{'X-Player-Revision':String(revision)}:{}
- let r=await fetch(path,{method:data===undefined?'GET':path.endsWith('volume')||path.endsWith('seek')?'PUT':'POST',headers:{...guard,'X-Remote':'1','Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(path==='state'?5500:27000)})
+ let r=await fetch(path,{method:data===undefined?'GET':path.endsWith('volume')||path.endsWith('seek')?'PUT':'POST',headers:{...guard,...(token?{'X-Access-Token':token}:{}),'X-Remote':'1','Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(path==='state'?5500:27000)})
  if(r.status===409){render(await api('state'));throw Error('队友已操作，已同步最新状态')}
- if(r.status===401){auth(true);throw Error('需要点歌台密码')}
+ if(r.status===401){auth(true);throw Error('需要访问口令')}
  let v=await r.json().catch(()=>null)
  if(!r.ok||!v)throw Error(v?.error||v?.message||'服务不可用 · '+r.status)
  return v
 }
-function auth(v){if(login===v)return;login=v;$('q').value='';$('q').type=v?'password':'text';$('q').placeholder=v?'输入点歌台密码':'搜歌、歌手或粘贴 B 站链接';txt('go',v?'登录':'搜索')}
+function auth(v){if(login===v)return;login=v;$('q').value='';$('q').type=v?'password':'text';$('q').placeholder=v?'输入访问口令（服务端已启用访问保护）':'搜歌、歌手或粘贴 B 站链接';txt('go',v?'确定':'搜索')}
 const icon=d=>'<svg viewBox="0 0 24 24" fill="currentColor"><path d="'+d+'"/></svg>'
 const paint=e=>e.style.setProperty('--v',100*e.value/Math.max(1,e.max)+'%')
 $('skip').innerHTML=icon('M5 4v16l12-8zM18 4h3v16h-3z')
@@ -122,6 +123,7 @@ setInterval(tick,250)
 function connect(){
  if(login||ws||reconnect)return
  let url=new URL('ws',location.href);url.protocol='ws:'
+ if(token)url.searchParams.set('token',token)
  let sock=ws=new WebSocket(url)
  let timeout=6000
  function arm(){return setTimeout(()=>{if(ws===sock)sock.close()},timeout)}
@@ -147,7 +149,7 @@ async function pull(){
  if(pulling||login||live)return
  pulling=true
  try{let state=await api('state');if(!live)render(state)}
- catch(e){if(live)return;online=false;root.classList.add('offline');txt('src','已离线');txt('status',login?'请登录':'重连中');txt('msg',e.message)}
+ catch(e){if(live)return;online=false;root.classList.add('offline');txt('src','已离线');txt('status',login?'待验证口令':'重连中');txt('msg',e.message)}
  finally{pulling=false}
 }
 let fallback
@@ -188,7 +190,12 @@ for(let id of ['seek','vol']){
  el.onpointerup=el.onpointercancel=el.onblur=()=>drag=''
 }
 $('form').onsubmit=e=>{e.preventDefault();action(async()=>{
- if(login){await api('auth/login',{password:$('q').value});auth(false);render(await api('state'));resume();return}
+ if(login){
+  token=$('q').value.trim();auth(false);localStorage.setItem('km_access_token',token)
+  try{render(await api('state'));online=true;live=false;resume()}
+  catch(e){token='';localStorage.removeItem('km_access_token');auth(true);throw e}
+  return
+ }
  let q=$('q').value.trim();if(!q)return
  let u=q.match(/https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv)\/[^\s，。】]+|BV[a-zA-Z0-9]{10}/i)
  if(u)results=[await api('url/resolve',{url:u[0]})]

@@ -1,7 +1,9 @@
-//! 在线音源缓存（B站 / 网易云 / QQ音乐）：音频下载到本地，默认上限 10GiB，
+//! 在线音源缓存（B站 / 网易云 / QQ音乐）：音频下载到本地，默认上限 5GiB，
 //! 超出按「最久未播（last_played_at 最旧）」淘汰；播放时优先命中缓存文件。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -11,6 +13,30 @@ use tokio::io::AsyncWriteExt;
 use crate::state::{now_ms, AppState};
 
 const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
+
+/// 全进程共享一个下载用 HTTP Client（避免每次下载都新建连接池/加载证书）。
+fn download_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .expect("cache http client")
+    })
+}
+
+/// 单键下载锁：同一 source:id 并发 ensure_media 时只让一个去下载，其余等它完成再命中缓存。
+async fn key_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = map.lock().unwrap();
+    if g.len() > 256 {
+        g.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    g.entry(key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
 
 pub fn media_dir(st: &AppState) -> PathBuf {
     st.cfg.cache_dir.join("media")
@@ -118,6 +144,10 @@ pub async fn ensure_media(st: &AppState, kind: &str, id: &str) -> Result<String,
     let path = dir.join(format!("{kind}-{sid}.{}", ext_for(kind)));
     let path_s = path.to_string_lossy().to_string();
 
+    // 同一首歌并发请求时串行化（等前一个下载完直接命中缓存，避免重复下载）
+    let gate = key_lock(&key).await;
+    let _held = gate.lock().await;
+
     // 1) 命中缓存
     let exists_in_db = sqlx::query("SELECT 1 FROM media_cache WHERE id = ?")
         .bind(&key)
@@ -184,11 +214,7 @@ pub async fn ensure_media(st: &AppState, kind: &str, id: &str) -> Result<String,
 }
 
 async fn download(url: &str, referer: &str, dest: &Path) -> Result<u64, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
-    let mut resp = client
+    let mut resp = download_client()
         .get(url)
         .header(reqwest::header::USER_AGENT, crate::resolver::BILI_UA)
         .header(reqwest::header::REFERER, referer)

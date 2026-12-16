@@ -11,6 +11,7 @@
 | `KOOK_MUSIC_DB` | `/var/lib/kook-music/music.db` | SQLite 文件路径；其所在目录也用于 `cookies/` |
 | `KOOK_MUSIC_CACHE_DIR` | `/var/lib/kook-music/cache` | 媒体缓存根目录；实际文件在 `cache/media/` |
 | `KOOK_MUSIC_CACHE_MAX_BYTES` | `5368709120`（5 GiB） | 缓存上限字节数，超出按最久未播淘汰；`0` 表示不淘汰（空闲离房时总会清空） |
+| `KOOK_MUSIC_OPUS_COMPLEXITY` | `4` | Opus 编码复杂度 0–10（越小越省 CPU，质量略降） |
 | `KOOK_MUSIC_ACCESS_TOKEN` | 空 | 可选访问口令；设置后除 `/api/v1/health` 外的 `/api/*` 与 `/ws` 都需要口令。空 = 关闭（朋友共享） |
 | `KOOK_MUSIC_PANEL_CHANNEL_ID` | 空 | KOOK 控制卡片允许使用的文字频道 id；空 = 任意频道可用 |
 | `KOOK_MUSIC_PANEL_MESSAGE_ID` | 空 | 可选：重启后复用原面板消息 id（需同时配置 PANEL_CHANNEL_ID） |
@@ -81,7 +82,8 @@ SQLite 参数：`journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_tim
 | --- | --- | --- |
 | 解码输出 | `s16le`, 48000 Hz, 2ch | `ffmpeg -f s16le -ar 48000 -ac 2 pipe:1` |
 | 帧长 | 20 ms（960 采样/声道，3840 字节 PCM） | 循环读满一帧再编码 |
-| Opus 编码 | `Application::Audio`，`VBR=false`，`complexity=5`，`inband_fec=false` | 码率 = `join.bitrate` clamp 到 8000–256000（实测房间 32000） |
+| Opus 编码 | `Application::Audio`，`VBR=false`，`complexity=KOOK_MUSIC_OPUS_COMPLEXITY`（默认 4），`inband_fec=false` | 码率 = `join.bitrate` clamp 到 8000–256000（实测房间 32000） |
+| FFmpeg 参数 | `-threads 1 -nostats -nostdin -hide_banner -loglevel error` | 限制单线程解码，避免瞬时多核抢占；`-ss` 用于 seek |
 | RTP | V=2，PT=`audio_pt`，SSRC=`audio_ssrc`，首包 Marker，`seq` 随机起始递增，`ts` 每包 +960 | 12 字节头 + Opus payload，`send_to(join.ip:join.port)` |
 | 发送节拍 | `tokio::interval(20ms)`，`MissedTickBehavior::Delay` | 背压由 FFmpeg 管道阻塞实现 |
 | 音量 | 0–100 → 线性增益 0.0–1.0，i16→f32→clamp→i16 | 每帧读取原子变量，100 时跳过多余运算 |
@@ -92,6 +94,7 @@ SQLite 参数：`journal_mode=WAL, synchronous=NORMAL, foreign_keys=ON, busy_tim
 ## 6. 缓存与清理策略
 
 - **空闲结束清空**：空闲超时自动离房（或 `POST /player/leave-voice`）→ 删 `cache/media/*` 与 `media_cache` 全部记录；队列/当前曲元数据保留，下次播放重新下载。
+- **并发去重**：同一 `{source}:{id}` 并发 `ensure_media` 用进程内单键锁串行化（后到者等前一个下载完直接命中）；全进程共享一个 reqwest Client。
 - 命中：`media_cache` 有记录且文件存在且大小 >0 → `UPDATE last_played_at=now`，直接返回路径。
 - 未命中：取流 → 写 `.{kind}-{id}.part` → rename 为 `{kind}-{id}.{ext}` → upsert 记录 → `enforce_limit`（SUM(size) ≤ max，按 `last_played_at ASC, cached_at ASC` 逐条删文件+记录）。
 - 启动：删除 `*.part` 与隐藏文件、删除表里无记录的文件、补跑一次 `enforce_limit`。

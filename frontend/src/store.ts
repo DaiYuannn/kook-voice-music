@@ -157,16 +157,38 @@ export const usePlayerStore = defineStore('player', () => {
   async function init() {
     connectWs()
     void refreshHistory()
-    window.addEventListener('online', connectWs)
     let pending = false
+    let timer: number | undefined
+    let delay = 1000
+    // WS 正常在线时完全不轮询；只有断线兜底走指数退避（1s→2s→…→30s），页面隐藏时暂停
     async function fallback() {
-      if (pending || wsStatus.value === 'online') return
+      window.clearTimeout(timer)
+      if (pending || wsStatus.value === 'online' || needToken.value || document.hidden) return
       pending = true
-      try { await refresh() } finally { pending = false }
+      try {
+        await refresh()
+      } finally {
+        pending = false
+      }
+      if (wsStatus.value !== 'online' && !needToken.value) {
+        timer = window.setTimeout(fallback, delay)
+        delay = Math.min(30000, delay * 2)
+      }
     }
-    window.addEventListener('focus', fallback)
-    window.setTimeout(fallback, 1000)
-    window.setInterval(fallback, 3000)
+    function retryNow() {
+      delay = 1000
+      window.clearTimeout(timer)
+      void fallback()
+    }
+    window.addEventListener('online', () => {
+      connectWs()
+      retryNow()
+    })
+    window.addEventListener('focus', retryNow)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) retryNow()
+    })
+    timer = window.setTimeout(fallback, 1000)
   }
 
   async function run<T>(p: Promise<T>, okMsg?: string): Promise<T | undefined> {
