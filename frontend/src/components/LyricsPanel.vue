@@ -36,8 +36,15 @@ function syncIndex() {
   if (ans !== activeIdx.value) {
     activeIdx.value = ans
     if (ans >= 0 && listEl.value) {
-      const el = listEl.value.querySelector<HTMLElement>(`[data-idx="${ans}"]`)
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      const box = listEl.value
+      const el = box.querySelector<HTMLElement>(`[data-idx="${ans}"]`)
+      if (el) {
+        // 只滚动歌词列表自身，绝不能用 scrollIntoView 带动整页向下滚
+        const br = box.getBoundingClientRect()
+        const er = el.getBoundingClientRect()
+        const target = box.scrollTop + (er.top + er.height / 2) - (br.top + br.height / 2)
+        box.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
+      }
     }
   }
 }
