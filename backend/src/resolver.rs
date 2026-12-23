@@ -303,10 +303,19 @@ fn join_names(v: Option<&Value>) -> Option<String> {
     }
 }
 
+fn https_cover(u: &str) -> String {
+    if let Some(rest) = u.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        u.to_string()
+    }
+}
+
 pub async fn netease_search(cfg: &Config, q: &str, limit: usize, offset: usize) -> Result<Vec<SearchItem>, String> {
     let logged_in = crate::accounts::cookie_header(cfg, "netease").is_some();
+    // cloudsearch/pc 返回专辑封面 al.picUrl（旧 /search/get 只有 picId 无封面 URL）
     let url = format!(
-        "https://music.163.com/api/search/get/web?s={}&type=1&limit={}&offset={}",
+        "https://music.163.com/api/cloudsearch/pc?s={}&type=1&limit={}&offset={}",
         urlencode(q),
         limit.clamp(1, 40),
         offset
@@ -333,14 +342,20 @@ pub async fn netease_search(cfg: &Config, q: &str, limit: usize, offset: usize) 
         .iter()
         .filter_map(|s| {
             let id = s.get("id").and_then(|x| x.as_i64())?.to_string();
+            let cover = s
+                .pointer("/al/picUrl")
+                .or_else(|| s.pointer("/album/picUrl"))
+                .and_then(|x| x.as_str())
+                .filter(|u| !u.is_empty())
+                .map(https_cover);
             Some(SearchItem {
                 source: "netease".into(),
                 source_id: id,
                 title: s.get("name").and_then(|x| x.as_str()).unwrap_or("（未知）").to_string(),
-                artist: join_names(s.get("artists")),
-                album: s.pointer("/album/name").and_then(|x| x.as_str()).map(|x| x.to_string()),
-                duration_ms: s.get("duration").and_then(|x| x.as_i64()),
-                cover_url: s.pointer("/album/picUrl").and_then(|x| x.as_str()).map(|x| x.to_string()),
+                artist: join_names(s.get("ar").or_else(|| s.get("artists"))),
+                album: s.pointer("/al/name").or_else(|| s.pointer("/album/name")).and_then(|x| x.as_str()).map(|x| x.to_string()),
+                duration_ms: s.get("dt").or_else(|| s.get("duration")).and_then(|x| x.as_i64()),
+                cover_url: cover,
                 vip: !logged_in && matches!(s.get("fee").and_then(|x| x.as_i64()), Some(1) | Some(4)),
             })
         })
@@ -538,17 +553,19 @@ pub async fn search_all_page(cfg: &Config, q: &str, source: &str, limit: usize, 
     let src = source.trim().to_ascii_lowercase();
     let want_ne = src.is_empty() || src == "all" || src == "netease";
     let want_qq = src.is_empty() || src == "all" || src == "qq_music" || src == "qq";
+    // 每源多取 1 条，用于准确判断「下一页是否还有」；尾部再截回 lim
+    let probe = lim + 1;
     let (ne_res, qq_res) = tokio::join!(
         async {
             if want_ne {
-                Some(netease_search(cfg, q, lim, offset).await)
+                Some(netease_search(cfg, q, probe, offset).await)
             } else {
                 None
             }
         },
         async {
             if want_qq {
-                Some(qq_search(cfg, q, lim, page).await)
+                Some(qq_search(cfg, q, probe, page).await)
             } else {
                 None
             }
@@ -557,22 +574,30 @@ pub async fn search_all_page(cfg: &Config, q: &str, source: &str, limit: usize, 
     let mut ne: Vec<SearchItem> = Vec::new();
     let mut qq: Vec<SearchItem> = Vec::new();
     let mut errs = Vec::new();
+    let mut has_more = false;
     if let Some(r) = ne_res {
         match r {
-            Ok(v) => ne = v,
+            Ok(mut v) => {
+                has_more |= v.len() > lim;
+                v.truncate(lim);
+                ne = v;
+            }
             Err(e) => errs.push(e),
         }
     }
     if let Some(r) = qq_res {
         match r {
-            Ok(v) => qq = v,
+            Ok(mut v) => {
+                has_more |= v.len() > lim;
+                v.truncate(lim);
+                qq = v;
+            }
             Err(e) => errs.push(e),
         }
     }
     let mut items = Vec::new();
     let mut i = 0usize;
     let mut j = 0usize;
-    let has_more = ne.len() >= lim || qq.len() >= lim;
     while (i < ne.len() || j < qq.len()) && items.len() < lim * 2 {
         if i < ne.len() {
             items.push(ne[i].clone());

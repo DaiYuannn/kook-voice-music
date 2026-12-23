@@ -88,13 +88,13 @@ pub async fn plays_report(
     let limit = limit.clamp(1, 100);
 
     let rows = sqlx::query(
-        "SELECT COALESCE(source,'') AS source, COALESCE(NULLIF(source_id,''), 't:' || title) AS sid,
-                MAX(title) AS title, MAX(artist) AS artist,
+        "SELECT CASE WHEN COUNT(DISTINCT source) > 1 THEN 'multi' ELSE MAX(source) END AS source,
+                MAX(source_id) AS sid, MAX(title) AS title, MAX(artist) AS artist,
                 COUNT(*) AS plays, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS completed,
                 MAX(started_at) AS last_played
          FROM play_events
          WHERE started_at >= ?
-         GROUP BY source, COALESCE(NULLIF(source_id,''), 't:' || title)
+         GROUP BY LOWER(TRIM(title)), LOWER(TRIM(IFNULL(artist,'')))
          ORDER BY plays DESC, last_played DESC
          LIMIT ?",
     )
@@ -109,7 +109,7 @@ pub async fn plays_report(
             let sid: String = r.try_get("sid").unwrap_or_default();
             json!({
                 "source": r.try_get::<String, _>("source").unwrap_or_default(),
-                "source_id": if sid.starts_with("t:") { Value::Null } else { Value::String(sid.clone()) },
+                "source_id": if sid.is_empty() { Value::Null } else { Value::String(sid.clone()) },
                 "title": r.try_get::<String, _>("title").unwrap_or_default(),
                 "artist": r.try_get::<Option<String>, _>("artist").unwrap_or(None),
                 "plays": r.try_get::<i64, _>("plays").unwrap_or(0),
@@ -122,7 +122,7 @@ pub async fn plays_report(
     let rows2 = sqlx::query(
         "SELECT COALESCE(NULLIF(requested_by,''), '未知') AS requester,
                 COUNT(*) AS plays,
-                COUNT(DISTINCT COALESCE(source,'') || ':' || COALESCE(NULLIF(source_id,''), title)) AS tracks
+                COUNT(DISTINCT LOWER(TRIM(title)) || '|' || LOWER(TRIM(IFNULL(artist,'')))) AS tracks
          FROM play_events
          WHERE started_at >= ?
          GROUP BY COALESCE(NULLIF(requested_by,''), '未知')
@@ -147,7 +147,7 @@ pub async fn plays_report(
 
     let sum = sqlx::query(
         "SELECT COUNT(*) AS total, COALESCE(SUM(completed),0) AS completed,
-                COUNT(DISTINCT COALESCE(source,'') || ':' || COALESCE(NULLIF(source_id,''), title)) AS tracks
+                COUNT(DISTINCT LOWER(TRIM(title)) || '|' || LOWER(TRIM(IFNULL(artist,'')))) AS tracks
          FROM play_events WHERE started_at >= ?",
     )
     .bind(since)
@@ -177,11 +177,11 @@ pub async fn plays_report(
         .await
         .map_err(|e| e.to_string())?;
         let rows3 = sqlx::query(
-            "SELECT COALESCE(source,'') AS source, COALESCE(NULLIF(source_id,''), 't:' || title) AS sid,
-                    MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS plays
+            "SELECT CASE WHEN COUNT(DISTINCT source) > 1 THEN 'multi' ELSE MAX(source) END AS source,
+                    MAX(source_id) AS sid, MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS plays
              FROM play_events
              WHERE started_at >= ? AND requested_by = ?
-             GROUP BY source, COALESCE(NULLIF(source_id,''), 't:' || title)
+             GROUP BY LOWER(TRIM(title)), LOWER(TRIM(IFNULL(artist,'')))
              ORDER BY plays DESC LIMIT 10",
         )
         .bind(since)
@@ -195,7 +195,7 @@ pub async fn plays_report(
                 let sid: String = row.try_get("sid").unwrap_or_default();
                 json!({
                     "source": row.try_get::<String, _>("source").unwrap_or_default(),
-                    "source_id": if sid.starts_with("t:") { Value::Null } else { Value::String(sid) },
+                    "source_id": if sid.is_empty() { Value::Null } else { Value::String(sid) },
                     "title": row.try_get::<String, _>("title").unwrap_or_default(),
                     "artist": row.try_get::<Option<String>, _>("artist").unwrap_or(None),
                     "plays": row.try_get::<i64, _>("plays").unwrap_or(0),

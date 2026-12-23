@@ -63,7 +63,7 @@ onMounted(load)
         <div class="rounded-2xl border border-white/5 bg-[#111a22] p-4">
           <div class="mb-3 text-sm font-semibold">热门歌曲榜</div>
           <p v-if="!store.playsReport.top_tracks.length" class="py-6 text-center text-xs text-slate-500">暂无播放数据</p>
-          <ol v-else class="space-y-1">
+          <ol v-else class="max-h-[60vh] space-y-1 overflow-y-auto pr-1 lg:max-h-[calc(100vh-390px)]">
             <li v-for="(t, i) in store.playsReport.top_tracks" :key="t.source + (t.source_id || t.title)" class="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
               <span class="w-5 text-center text-xs tabular-nums" :class="i < 3 ? 'text-emerald-300' : 'text-slate-500'">{{ i + 1 }}</span>
               <div class="min-w-0 flex-1">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { usePlayerStore } from '../store'
-import { fmtTime, sourceLabel } from '../format'
+import { coverSrc, fmtTime, sourceLabel } from '../format'
 
 const store = usePlayerStore()
 const now = ref(Date.now())
@@ -99,7 +99,7 @@ function onVolCommit(e: Event) {
 <template>
   <section class="flex min-w-0 shrink-0 flex-col gap-4 rounded-2xl border border-white/5 bg-[#111a22] p-4">
     <div class="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-emerald-500/15 via-[#15202a] to-teal-500/10">
-      <img v-if="cur?.cover_url" :src="cur.cover_url" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" alt="" />
+      <img v-if="cur?.cover_url" :src="coverSrc(cur.cover_url)" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" alt="" />
       <div v-else class="absolute inset-0 grid place-items-center text-slate-500">
         <svg viewBox="0 0 24 24" class="h-16 w-16 opacity-60" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M9 18V6l10-2v12" />

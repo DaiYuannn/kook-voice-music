@@ -266,18 +266,17 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const searchCache = new Map<string, { expires: number, items: SearchItem[], hasMore: boolean }>()
-  async function search(q: string, page = 1): Promise<{ items: SearchItem[]; hasMore: boolean }> {
-    if (page === 1) {
-      const cached = searchCache.get(q)
-      if (cached && cached.expires > Date.now()) return { items: cached.items, hasMore: cached.hasMore }
-    }
-    const r = await run(api.search(q, 'all', page, 15))
+  async function search(q: string, page = 1, source = 'all'): Promise<{ items: SearchItem[]; hasMore: boolean }> {
+    const cacheKey = `${source}|${q}|${page}`
+    const cached = searchCache.get(cacheKey)
+    if (cached && cached.expires > Date.now()) return { items: cached.items, hasMore: cached.hasMore }
+    const r = await run(api.search(q, source, page, 10))
     if (!r) return { items: [], hasMore: false }
     if (r.warnings && r.warnings.length) notify(r.warnings.join('；'), 'err')
-    if (page === 1 && r.items.length && !r.warnings?.length) {
-      searchCache.delete(q)
-      if (searchCache.size >= 12) searchCache.delete(searchCache.keys().next().value!)
-      searchCache.set(q, { expires: Date.now() + 60_000, items: r.items, hasMore: !!r.has_more })
+    if (r.items.length && !r.warnings?.length) {
+      searchCache.delete(cacheKey)
+      if (searchCache.size >= 24) searchCache.delete(searchCache.keys().next().value!)
+      searchCache.set(cacheKey, { expires: Date.now() + 60_000, items: r.items, hasMore: !!r.has_more })
     }
     return { items: r.items, hasMore: !!r.has_more }
   }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { usePlayerStore } from '../store'
-import { fmtTime, sourceLabel } from '../format'
+import { coverSrc, fmtTime, sourceLabel } from '../format'
 import type { ResolvedMedia, SearchItem } from '../types'
 
 const store = usePlayerStore()
@@ -10,11 +10,18 @@ onMounted(() => { void store.refreshFavorites() })
 // 在线搜索（网易云 + QQ音乐，免登录）
 const q = ref('')
 const searching = ref(false)
-const loadingMore = ref(false)
+const loadingPage = ref(false)
 const items = ref<SearchItem[]>([])
 const searched = ref(false)
 const page = ref(1)
 const hasMore = ref(false)
+const source = ref<'all' | 'netease' | 'qq_music'>('all')
+const listBox = ref<HTMLElement | null>(null)
+const sourceOptions: { id: 'all' | 'netease' | 'qq_music'; label: string }[] = [
+  { id: 'all', label: '合并' },
+  { id: 'netease', label: '网易云' },
+  { id: 'qq_music', label: 'QQ音乐' },
+]
 
 // B站 链接解析
 const url = ref('')
@@ -28,35 +35,41 @@ async function doSearch() {
     items.value = []
     searched.value = false
     hasMore.value = false
+    page.value = 1
     return
   }
   searching.value = true
   page.value = 1
   try {
-    const r = await store.search(kw, 1)
+    const r = await store.search(kw, 1, source.value)
     items.value = r.items
     hasMore.value = r.hasMore
     searched.value = true
+    listBox.value?.scrollTo({ top: 0 })
   } finally {
     searching.value = false
   }
 }
 
-async function nextPage() {
+async function goPage(target: number) {
   const kw = q.value.trim()
-  if (!kw || loadingMore.value || !hasMore.value) return
-  loadingMore.value = true
+  if (!kw || loadingPage.value || target < 1) return
+  loadingPage.value = true
   try {
-    const next = page.value + 1
-    const r = await store.search(kw, next)
-    const seen = new Set(items.value.map((x) => `${x.source}:${x.source_id}`))
-    const fresh = r.items.filter((x) => !seen.has(`${x.source}:${x.source_id}`))
-    items.value = [...items.value, ...fresh]
-    page.value = next
-    hasMore.value = r.hasMore && fresh.length > 0
+    const r = await store.search(kw, target, source.value)
+    items.value = r.items
+    page.value = target
+    hasMore.value = r.hasMore && r.items.length > 0
+    listBox.value?.scrollTo({ top: 0 })
   } finally {
-    loadingMore.value = false
+    loadingPage.value = false
   }
+}
+
+async function pickSource(id: 'all' | 'netease' | 'qq_music') {
+  if (source.value === id) return
+  source.value = id
+  if (q.value.trim() && searched.value) await doSearch()
 }
 
 async function doResolve() {
@@ -89,6 +102,17 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
   <section class="flex min-h-[480px] min-w-0 flex-col gap-4 rounded-2xl border border-white/5 bg-[#111a22] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
     <!-- 搜索歌曲：网易云 + QQ音乐 -->
     <div>
+      <div class="mb-2 flex items-center gap-1.5">
+        <span class="text-[11px] text-slate-500">搜索来源</span>
+        <button
+          v-for="sopt in sourceOptions"
+          :key="sopt.id"
+          class="rounded-lg px-2.5 py-1 text-[11px]"
+          :class="source === sopt.id ? 'bg-emerald-400 text-[#062a22] font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'"
+          :disabled="searching"
+          @click="pickSource(sopt.id)"
+        >{{ sopt.label }}</button>
+      </div>
       <div class="relative">
         <svg viewBox="0 0 24 24" class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="7" />
@@ -110,7 +134,7 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
       </div>
     </div>
 
-    <div class="min-h-[160px] flex-1 overflow-y-auto pr-1 lg:min-h-0">
+    <div ref="listBox" class="min-h-[160px] flex-1 overflow-y-auto pr-1 lg:min-h-0">
       <div v-if="searched && items.length === 0" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">没有找到匹配曲目</div>
       <div v-else-if="!searched" class="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">输入关键词搜索，或直接在下面粘贴 B站 链接</div>
       <ul v-else class="space-y-1.5">
@@ -120,7 +144,7 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
           class="group flex items-center gap-3 rounded-xl border border-transparent px-2 py-2 hover:border-white/5 hover:bg-white/[0.04]"
         >
           <span class="w-5 shrink-0 text-center text-xs tabular-nums text-slate-500">{{ i + 1 }}</span>
-          <img v-if="it.cover_url" :src="it.cover_url" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-lg object-cover" alt="" />
+          <img v-if="it.cover_url" :src="coverSrc(it.cover_url)" referrerpolicy="no-referrer" class="h-10 w-10 shrink-0 rounded-lg object-cover" alt="" />
           <div v-else class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-slate-700 to-slate-800 text-slate-400">
             <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M9 18V6l10-2v12" />
@@ -165,14 +189,18 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
           </button>
         </li>
       </ul>
-      <div v-if="searched && items.length" class="mt-3 flex justify-center">
+      <div v-if="searched && items.length" class="mt-3 flex items-center justify-center gap-2">
         <button
-          v-if="hasMore"
-          class="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs font-medium text-emerald-200 hover:bg-emerald-400/10 disabled:opacity-40"
-          :disabled="loadingMore"
-          @click="nextPage"
-        >{{ loadingMore ? '加载中…' : `下一页（第 ${page + 1} 页）` }}</button>
-        <span v-else class="text-[11px] text-slate-600">没有更多结果了</span>
+          class="flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs text-slate-200 hover:bg-white/5 disabled:opacity-30"
+          :disabled="page <= 1 || loadingPage"
+          @click="goPage(page - 1)"
+        >上一页</button>
+        <span class="shrink-0 px-1 text-[11px] text-slate-400">第 {{ page }} 页</span>
+        <button
+          class="flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs font-medium text-emerald-200 hover:bg-emerald-400/10 disabled:opacity-30"
+          :disabled="!hasMore || loadingPage"
+          @click="goPage(page + 1)"
+        >{{ loadingPage ? '加载中…' : '下一页' }}</button>
       </div>
     </div>
 
@@ -199,7 +227,7 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
       </div>
       <p v-if="urlErr" class="mt-2 text-xs text-red-300">{{ urlErr }}</p>
       <div v-if="resolved" class="mt-3 flex gap-3 rounded-xl border border-white/10 bg-[#0c131a] p-3">
-        <img v-if="resolved.cover_url" :src="resolved.cover_url" referrerpolicy="no-referrer" class="h-16 w-16 shrink-0 rounded-lg object-cover" alt="" />
+        <img v-if="resolved.cover_url" :src="coverSrc(resolved.cover_url)" referrerpolicy="no-referrer" class="h-16 w-16 shrink-0 rounded-lg object-cover" alt="" />
         <div v-else class="grid h-16 w-16 shrink-0 place-items-center rounded-lg bg-slate-800 text-slate-500">
           <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.6">
             <rect x="3" y="5" width="18" height="14" rx="2" />
