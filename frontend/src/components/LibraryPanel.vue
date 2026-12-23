@@ -2,186 +2,200 @@
 import { computed, onMounted, ref } from 'vue'
 import { usePlayerStore } from '../store'
 import { fmtTime, sourceLabel } from '../format'
-import type { TrackRef } from '../types'
+import type { FavoriteItem, TrackRef } from '../types'
 
 const store = usePlayerStore()
-const tab = ref<'favorites' | 'playlists'>('favorites')
+/** 单一列表：favorites=收藏夹，其它值为歌单 id */
+const activeList = ref('favorites')
 const checked = ref<Record<string, boolean>>({})
-const newPlaylist = ref('')
+const newName = ref('')
 const targetPlaylist = ref('')
-const busy = ref(false)
+const loading = ref(false)
 
+const isFavorites = computed(() => activeList.value === 'favorites')
+const items = computed<FavoriteItem[]>(() =>
+  isFavorites.value ? store.favorites : (store.activePlaylistItems as FavoriteItem[]),
+)
+const selectedItems = computed(() => items.value.filter((it) => !!checked.value[String(it.id)]))
+const currentPlaylist = computed(() => store.playlists.find((p) => p.id === activeList.value))
+
+function refOf(it: FavoriteItem): TrackRef {
+  return {
+    source: it.source, source_id: it.source_id, title: it.title, artist: it.artist,
+    album: it.album, cover_url: it.cover_url, duration_ms: it.duration_ms,
+  }
+}
+function toggle(id: number) { checked.value[String(id)] = !checked.value[String(id)] }
+function clearChecked() { checked.value = {} }
+
+async function loadList() {
+  clearChecked()
+  loading.value = true
+  try {
+    if (!isFavorites.value) await store.openPlaylist(activeList.value)
+  } finally {
+    loading.value = false
+  }
+}
+async function onListChange(e: Event) {
+  activeList.value = (e.target as HTMLSelectElement).value
+  await loadList()
+}
+function selectFavorites() {
+  activeList.value = 'favorites'
+  void loadList()
+}
+function selectPlaylist(id: string) {
+  activeList.value = id
+  void loadList()
+}
 onMounted(async () => {
   await Promise.all([store.refreshFavorites(), store.refreshPlaylists()])
-  if (!targetPlaylist.value && store.playlists.length) targetPlaylist.value = store.playlists[0].id
+  if (store.playlists.length) targetPlaylist.value = store.playlists[0].id
 })
 
-function key(prefix: string, id: number | string) { return `${prefix}:${id}` }
-function isChecked(prefix: string, id: number | string) { return !!checked.value[key(prefix, id)] }
-function toggle(prefix: string, id: number | string) { const k = key(prefix, id); checked.value[k] = !checked.value[k] }
-function checkedIds(prefix: string): string[] {
-  return Object.keys(checked.value).filter((k) => k.startsWith(prefix + ':') && checked.value[k]).map((k) => k.slice(prefix.length + 1))
+async function createPl() {
+  const name = newName.value.trim()
+  if (!name) return
+  const pl = await store.createPlaylist(name)
+  if (pl) {
+    newName.value = ''
+    await store.refreshPlaylists()
+    targetPlaylist.value = targetPlaylist.value || pl.id
+    selectPlaylist(pl.id)
+  }
 }
-function clearChecked(prefix?: string) {
-  if (!prefix) { checked.value = {}; return }
-  for (const k of Object.keys(checked.value)) if (k.startsWith(prefix + ':')) checked.value[k] = false
+async function renamePl() {
+  const pl = currentPlaylist.value
+  if (!pl) return
+  const name = window.prompt('重命名歌单', pl.name)?.trim()
+  if (name) {
+    await store.renamePlaylist(pl.id, name)
+    await store.refreshPlaylists()
+  }
+}
+async function deletePl() {
+  const pl = currentPlaylist.value
+  if (!pl) return
+  await store.deletePlaylist(pl.id)
+  await store.refreshPlaylists()
+  if (targetPlaylist.value === pl.id) targetPlaylist.value = store.playlists[0]?.id || ''
+  selectFavorites()
 }
 
-const favChecked = computed(() => store.favorites.filter((f) => isChecked('fav', f.id)))
-const playlistChecked = computed(() => store.activePlaylistItems.filter((it) => isChecked('pl', it.id)))
-
-async function batchAdd(items: TrackRef[], mode: 'append' | 'next' = 'append') {
-  if (!items.length) { store.notify('先勾选歌曲', 'err'); return }
-  await store.addBatch(items, mode)
+async function addItems(refs: TrackRef[], mode: 'append' | 'next' = 'append') {
+  if (!refs.length) { store.notify('先勾选歌曲', 'err'); return }
+  await store.addBatch(refs, mode)
   clearChecked()
 }
-async function batchFav(items: TrackRef[]) {
-  if (!items.length) { store.notify('先勾选歌曲', 'err'); return }
-  for (const it of items) await store.addFavorite(it)
-  clearChecked()
+async function addAll(mode: 'append' | 'next') {
+  await addItems(items.value.map(refOf), mode)
 }
-async function batchToPlaylist(items: TrackRef[]) {
-  if (!items.length) { store.notify('先勾选歌曲', 'err'); return }
+async function addSelected(mode: 'append' | 'next') {
+  await addItems(selectedItems.value.map(refOf), mode)
+}
+async function addSelectedToPlaylist() {
+  if (!selectedItems.value.length) { store.notify('先勾选歌曲', 'err'); return }
   let pid = targetPlaylist.value
   if (!pid) {
     const pl = await store.createPlaylist('默认歌单')
     if (!pl) return
-    pid = pl.id
     await store.refreshPlaylists()
+    pid = pl.id
     targetPlaylist.value = pid
   }
-  await store.addToPlaylist(pid, items)
+  await store.addToPlaylist(pid, selectedItems.value.map(refOf))
   clearChecked()
 }
-async function createPl() {
-  const name = newPlaylist.value.trim()
-  if (!name) return
-  const pl = await store.createPlaylist(name)
-  if (pl) {
-    newPlaylist.value = ''
-    targetPlaylist.value = pl.id
-  }
+async function unfavoriteSelected() {
+  if (!selectedItems.value.length) return
+  for (const it of selectedItems.value) await store.removeFavorite(it.id)
+  clearChecked()
 }
-async function renamePl(id: string, old: string) {
-  const name = window.prompt('重命名歌单', old)?.trim()
-  if (name) await store.renamePlaylist(id, name)
+async function removeSelectedFromPlaylist() {
+  if (!selectedItems.value.length || isFavorites.value) return
+  for (const it of selectedItems.value) await store.removePlaylistItem(activeList.value, it.id)
+  await store.refreshPlaylists()
+  clearChecked()
 }
-async function openPl(id: string) {
-  clearChecked('pl')
-  await store.openPlaylist(id)
-}
-async function addAllFavorites(mode: 'append' | 'next') {
-  const items = store.favorites.map((f) => ({
-    source: f.source, source_id: f.source_id, title: f.title, artist: f.artist,
-    album: f.album, cover_url: f.cover_url, duration_ms: f.duration_ms,
-  }))
-  await batchAdd(items, mode)
+async function enqueueAll(mode: 'append' | 'next') {
+  if (isFavorites.value) { await addAll(mode); return }
+  if (!items.value.length) { store.notify('歌单是空的', 'err'); return }
+  await store.enqueuePlaylist(activeList.value, mode)
 }
 </script>
 
 <template>
-  <section class="min-w-0 space-y-4">
-    <div class="flex flex-wrap items-center gap-2">
-      <button
-        v-for="t in ([['favorites','收藏夹'],['playlists','歌单']] as const)"
-        :key="t[0]"
-        class="rounded-lg px-3 py-1.5 text-xs font-medium"
-        :class="tab === t[0] ? 'bg-emerald-400 text-[#062a22]' : 'bg-white/5 text-slate-300 hover:bg-white/10'"
-        @click="tab = t[0]; clearChecked()"
-      >{{ t[1] }}</button>
-      <span class="text-[11px] text-slate-500">当前点歌人：{{ store.userId }}</span>
-    </div>
-
-    <!-- 收藏夹 -->
-    <div v-if="tab === 'favorites'" class="rounded-2xl border border-white/5 bg-[#111a22] p-4">
-      <div class="mb-3 flex flex-wrap items-center gap-2">
-        <span class="text-sm font-semibold">收藏夹 <span class="text-xs font-normal text-slate-400">{{ store.favorites.length }} 首</span></span>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button class="btn-ghost" :disabled="!store.favorites.length" @click="addAllFavorites('append')">全部加入队列</button>
-          <button class="btn-ghost" :disabled="!store.favorites.length" @click="addAllFavorites('next')">全部下一首</button>
-          <template v-if="favChecked.length">
-            <button class="btn-primary" @click="batchAdd(favChecked, 'append')">加入队列({{ favChecked.length }})</button>
-            <button class="btn-ghost" @click="batchAdd(favChecked, 'next')">下一首播放</button>
-            <button class="btn-ghost" @click="batchFav(favChecked.map(f => ({ ...f })))">收藏</button>
-            <button class="btn-ghost" @click="batchToPlaylist(favChecked)">加入歌单</button>
-          </template>
-        </div>
+  <section class="min-w-0">
+    <div class="rounded-2xl border border-white/5 bg-[#111a22] p-4">
+      <!-- 顶部：单个列表 + 选择/新建歌单 -->
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-sm font-semibold">收藏列表</span>
+        <select
+          :value="activeList"
+          class="max-w-[200px] rounded-lg border border-white/10 bg-[#0c131a] px-2.5 py-1.5 text-xs text-slate-200 outline-none"
+          @change="onListChange"
+        >
+          <option value="favorites">收藏夹（{{ store.favorites.length }} 首）</option>
+          <option v-for="pl in store.playlists" :key="pl.id" :value="pl.id">{{ pl.name }}（{{ pl.item_count }} 首）</option>
+        </select>
+        <input
+          v-model="newName"
+          placeholder="新歌单名称"
+          class="w-32 rounded-lg border border-white/10 bg-[#0c131a] px-2.5 py-1.5 text-xs outline-none placeholder:text-slate-500 focus:border-emerald-400/60"
+          @keyup.enter="createPl"
+        />
+        <button class="btn-primary" @click="createPl">新建歌单</button>
+        <template v-if="!isFavorites && currentPlaylist">
+          <button class="btn-ghost" @click="renamePl">重命名</button>
+          <button class="btn-ghost text-red-300" @click="deletePl">删除歌单</button>
+        </template>
+        <div class="flex-1"></div>
+        <button class="btn-ghost" :disabled="!items.length" @click="enqueueAll('append')">全部点歌</button>
+        <button class="btn-ghost" :disabled="!items.length" @click="enqueueAll('next')">全部下一首</button>
       </div>
-      <p v-if="!store.favorites.length" class="py-8 text-center text-xs text-slate-500">还没有收藏，在搜索/队列/最近播放里点星标收藏</p>
-      <ul v-else class="space-y-1">
-        <li v-for="f in store.favorites" :key="f.id" class="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-white/[0.03]">
-          <input type="checkbox" :checked="isChecked('fav', f.id)" class="accent-emerald-400" @change="toggle('fav', f.id)" />
+
+      <!-- 勾选后的批量操作 -->
+      <div v-if="selectedItems.length" class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-3 py-2">
+        <span class="text-[11px] text-emerald-200">已选 {{ selectedItems.length }} 首</span>
+        <button class="btn-primary" @click="addSelected('append')">加入队列</button>
+        <button class="btn-ghost" @click="addSelected('next')">下一首</button>
+        <template v-if="isFavorites">
+          <select v-model="targetPlaylist" class="max-w-[140px] rounded-lg border border-white/10 bg-[#0c131a] px-2 py-1 text-[11px] text-slate-300">
+            <option value="">自动新建歌单</option>
+            <option v-for="pl in store.playlists" :key="pl.id" :value="pl.id">{{ pl.name }}</option>
+          </select>
+          <button class="btn-ghost" @click="addSelectedToPlaylist">加入歌单</button>
+          <button class="btn-ghost text-red-300" @click="unfavoriteSelected">取消收藏</button>
+        </template>
+        <button v-else class="btn-ghost text-red-300" @click="removeSelectedFromPlaylist">移出歌单</button>
+      </div>
+
+      <p v-if="loading" class="py-10 text-center text-xs text-slate-500">加载中…</p>
+      <p v-else-if="!items.length" class="py-10 text-center text-xs text-slate-500">
+        {{ isFavorites ? '还没有收藏，在搜索、播放卡片或队列里点 ☆ 收藏' : '这个歌单还是空的：在收藏夹勾选歌曲后「加入歌单」' }}
+      </p>
+      <ul v-else class="mt-3 space-y-1">
+        <li v-for="it in items" :key="it.id" class="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-white/[0.03]">
+          <input
+            type="checkbox"
+            :checked="!!checked[String(it.id)]"
+            class="h-4 w-4 shrink-0 accent-emerald-400"
+            @change="toggle(it.id)"
+          />
           <div class="min-w-0 flex-1">
-            <div class="truncate text-sm">{{ f.title }} <span v-if="f.duration_ms" class="text-[11px] text-slate-500">· {{ fmtTime(f.duration_ms) }}</span></div>
-            <div class="truncate text-[11px] text-slate-500">{{ f.artist || '未知歌手' }} · {{ sourceLabel(f.source) }}</div>
+            <div class="truncate text-sm">
+              {{ it.title }}
+              <span v-if="it.duration_ms" class="text-[11px] text-slate-500">· {{ fmtTime(it.duration_ms) }}</span>
+            </div>
+            <div class="truncate text-[11px] text-slate-500">{{ it.artist || '未知歌手' }} · {{ sourceLabel(it.source) }}</div>
           </div>
-          <button class="btn-mini" @click="store.addTrack(f, 'append')">点歌</button>
-          <button class="btn-mini" @click="store.addTrack(f, 'next')">下一首</button>
-          <button class="btn-mini text-red-300" @click="store.removeFavorite(f.id)">取消收藏</button>
+          <button class="btn-mini" @click="store.addTrack(it, 'append')">点歌</button>
+          <button class="btn-mini" @click="store.addTrack(it, 'next')">下一首</button>
+          <button v-if="isFavorites" class="btn-mini text-red-300" @click="store.removeFavorite(it.id)">取消收藏</button>
+          <button v-else class="btn-mini text-red-300" @click="store.removePlaylistItem(activeList, it.id)">移出</button>
         </li>
       </ul>
-    </div>
-
-    <!-- 歌单 -->
-    <div v-else-if="tab === 'playlists'" class="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
-      <div class="rounded-2xl border border-white/5 bg-[#111a22] p-4">
-        <div class="mb-3 text-sm font-semibold">自建歌单 <span class="text-xs font-normal text-slate-400">{{ store.playlists.length }} 个</span></div>
-        <div class="mb-3 flex gap-2">
-          <input v-model="newPlaylist" placeholder="新歌单名称" class="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0c131a] px-2.5 py-1.5 text-xs outline-none focus:border-emerald-400/60" @keyup.enter="createPl" />
-          <button class="btn-primary" @click="createPl">新建</button>
-        </div>
-        <ul class="space-y-1">
-          <li
-            v-for="pl in store.playlists"
-            :key="pl.id"
-            class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs"
-            :class="store.activePlaylistId === pl.id ? 'bg-emerald-400/10 text-emerald-200' : 'text-slate-300 hover:bg-white/5'"
-            @click="openPl(pl.id)"
-          >
-            <span class="min-w-0 flex-1 truncate">{{ pl.name }}</span>
-            <span class="text-[11px] text-slate-500">{{ pl.item_count }} 首</span>
-          </li>
-        </ul>
-        <p v-if="!store.playlists.length" class="mt-3 text-xs text-slate-500">还没有歌单，先新建一个</p>
-      </div>
-      <div class="rounded-2xl border border-white/5 bg-[#111a22] p-4">
-        <template v-if="store.activePlaylistId">
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <span class="text-sm font-semibold">{{ store.playlists.find(p => p.id === store.activePlaylistId)?.name || '歌单' }}</span>
-            <button class="btn-ghost" @click="store.enqueuePlaylist(store.activePlaylistId, 'append')">全部点歌</button>
-            <button class="btn-ghost" @click="store.enqueuePlaylist(store.activePlaylistId, 'next')">全部下一首</button>
-            <button v-if="playlistChecked.length" class="btn-primary" @click="batchAdd(playlistChecked, 'append')">加入队列({{ playlistChecked.length }})</button>
-            <button v-if="playlistChecked.length" class="btn-ghost" @click="batchFav(playlistChecked.map(p => ({ ...p })))">收藏勾选</button>
-            <button class="btn-ghost" @click="renamePl(store.activePlaylistId, store.playlists.find(p => p.id === store.activePlaylistId)?.name || '')">重命名</button>
-            <button class="btn-ghost text-red-300" @click="store.deletePlaylist(store.activePlaylistId)">删除歌单</button>
-          </div>
-          <p v-if="!store.activePlaylistItems.length" class="py-8 text-center text-xs text-slate-500">歌单是空的：在搜索/收藏/最近里勾选后「加入歌单」</p>
-          <ul v-else class="space-y-1">
-            <li v-for="it in store.activePlaylistItems" :key="it.id" class="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-white/[0.03]">
-              <input type="checkbox" :checked="isChecked('pl', it.id)" class="accent-emerald-400" @change="toggle('pl', it.id)" />
-              <span class="w-5 text-center text-[11px] text-slate-500">{{ store.activePlaylistItems.indexOf(it) + 1 }}</span>
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-sm">{{ it.title }}</div>
-                <div class="truncate text-[11px] text-slate-500">{{ it.artist || '未知歌手' }} · {{ sourceLabel(it.source) }}</div>
-              </div>
-              <button class="btn-mini" @click="store.addTrack(it, 'append')">点歌</button>
-              <button class="btn-mini" @click="store.addTrack(it, 'next')">下一首</button>
-              <button class="btn-mini text-red-300" @click="store.removePlaylistItem(store.activePlaylistId, it.id)">移除</button>
-            </li>
-          </ul>
-        </template>
-        <p v-else class="py-8 text-center text-xs text-slate-500">在左侧选择或新建歌单</p>
-      </div>
-    </div>
-
-    <!-- 批量目标歌单 -->
-    <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-      <span>批量加入歌单目标：</span>
-      <select v-model="targetPlaylist" class="rounded-lg border border-white/10 bg-[#0c131a] px-2 py-1 text-xs text-slate-200">
-        <option value="">新建「默认歌单」</option>
-        <option v-for="pl in store.playlists" :key="pl.id" :value="pl.id">{{ pl.name }}</option>
-      </select>
-      <span class="text-slate-600">在勾选歌曲后点「加入歌单」使用</span>
     </div>
   </section>
 </template>

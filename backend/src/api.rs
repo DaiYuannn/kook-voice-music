@@ -100,6 +100,8 @@ pub struct SearchQuery {
     pub q: String,
     pub limit: Option<i64>,
     pub source: Option<String>,
+    /// 页码，从 1 开始（配合前端「下一页」）
+    pub page: Option<i64>,
 }
 
 /// 统一搜索：聚合 网易云 + QQ音乐（免登录接口）。source = all|netease|qq_music
@@ -109,9 +111,10 @@ pub async fn search(State(st): State<AppState>, Query(q): Query<SearchQuery>) ->
         return Ok(Json(json!({ "query": query, "items": [] })));
     }
     let limit = q.limit.unwrap_or(15).clamp(1, 30) as usize;
-    let (items, warnings) =
-        resolver::search_all(&st.cfg, &query, q.source.as_deref().unwrap_or("all"), limit).await;
-    Ok(Json(json!({ "query": query, "items": items, "warnings": warnings })))
+    let page = q.page.unwrap_or(1).clamp(1, 100) as usize;
+    let (items, warnings, has_more) =
+        resolver::search_all_page(&st.cfg, &query, q.source.as_deref().unwrap_or("all"), limit, page).await;
+    Ok(Json(json!({ "query": query, "items": items, "warnings": warnings, "page": page, "has_more": has_more })))
 }
 
 #[derive(Deserialize)]

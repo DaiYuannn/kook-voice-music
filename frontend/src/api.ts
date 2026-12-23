@@ -68,10 +68,10 @@ export interface AccountStatus {
 
 export const api = {
   getState: () => req<Snapshot>('GET', '/api/v1/state'),
-  search: (q: string, source = 'all') =>
-    req<{ query: string; items: SearchItem[]; warnings?: string[] }>(
+  search: (q: string, source = 'all', page = 1, limit = 15) =>
+    req<{ query: string; items: SearchItem[]; warnings?: string[]; page?: number; has_more?: boolean }>(
       'GET',
-      `/api/v1/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}`,
+      `/api/v1/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&page=${page}&limit=${limit}`,
     ),
   resolve: (url: string) => req<ResolvedMedia>('POST', '/api/v1/url/resolve', { url }),
   queueAdd: (body: {

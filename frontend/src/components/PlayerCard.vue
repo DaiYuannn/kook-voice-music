@@ -9,6 +9,7 @@ let timer: number | undefined
 
 const snap = computed(() => store.snapshot)
 const cur = computed(() => snap.value?.current ?? null)
+const isFav = computed(() => !!cur.value && store.isFavorite(cur.value))
 const playing = computed(() => !!cur.value && !snap.value?.paused)
 
 // 仅在「播放中且页面可见」时刷新进度（暂停/隐藏页面零定时器）
@@ -115,7 +116,16 @@ function onVolCommit(e: Event) {
     </div>
 
     <div class="min-h-[54px]">
-      <div class="truncate text-[17px] font-semibold" :title="cur?.title">{{ cur?.title || '还没有正在播放的歌曲' }}</div>
+      <div class="flex items-start gap-2">
+        <div class="min-w-0 flex-1 truncate text-[17px] font-semibold" :title="cur?.title">{{ cur?.title || '还没有正在播放的歌曲' }}</div>
+        <button
+          v-if="cur && cur.source_id"
+          class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border text-xl leading-none transition-colors"
+          :class="isFav ? 'border-amber-300/40 bg-amber-400/10 text-amber-300' : 'border-white/10 text-slate-400 hover:border-amber-300/30 hover:text-amber-300'"
+          :title="isFav ? '取消收藏' : '收藏当前歌曲'"
+          @click="store.toggleFavorite(cur)"
+        >{{ isFav ? '★' : '☆' }}</button>
+      </div>
       <div class="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
         <span class="truncate">{{ cur?.artist || (cur ? '未知歌手' : '去中间搜索并点一首') }}</span>
         <span v-if="cur" class="shrink-0 rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-slate-300">{{ sourceLabel(cur.source) }}</span>

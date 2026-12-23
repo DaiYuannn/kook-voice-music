@@ -214,6 +214,7 @@ export const usePlayerStore = defineStore('player', () => {
     } catch {}
     connectWs()
     void refreshHistory()
+    void refreshFavorites()
     let pending = false
     let timer: number | undefined
     let delay = 1000
@@ -264,19 +265,21 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  const searchCache = new Map<string, { expires: number, items: SearchItem[] }>()
-  async function search(q: string): Promise<SearchItem[]> {
-    const cached = searchCache.get(q)
-    if (cached && cached.expires > Date.now()) return cached.items
-    const r = await run(api.search(q))
-    if (!r) return []
+  const searchCache = new Map<string, { expires: number, items: SearchItem[], hasMore: boolean }>()
+  async function search(q: string, page = 1): Promise<{ items: SearchItem[]; hasMore: boolean }> {
+    if (page === 1) {
+      const cached = searchCache.get(q)
+      if (cached && cached.expires > Date.now()) return { items: cached.items, hasMore: cached.hasMore }
+    }
+    const r = await run(api.search(q, 'all', page, 15))
+    if (!r) return { items: [], hasMore: false }
     if (r.warnings && r.warnings.length) notify(r.warnings.join('；'), 'err')
-    if (r.items.length && !r.warnings?.length) {
+    if (page === 1 && r.items.length && !r.warnings?.length) {
       searchCache.delete(q)
       if (searchCache.size >= 12) searchCache.delete(searchCache.keys().next().value!)
-      searchCache.set(q, { expires: Date.now() + 60_000, items: r.items })
+      searchCache.set(q, { expires: Date.now() + 60_000, items: r.items, hasMore: !!r.has_more })
     }
-    return r.items
+    return { items: r.items, hasMore: !!r.has_more }
   }
 
   async function addTrack(item: SearchItem | TrackRef, mode: 'append' | 'next' | 'now' = 'append') {

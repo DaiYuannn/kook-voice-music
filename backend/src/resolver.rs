@@ -303,12 +303,13 @@ fn join_names(v: Option<&Value>) -> Option<String> {
     }
 }
 
-pub async fn netease_search(cfg: &Config, q: &str, limit: usize) -> Result<Vec<SearchItem>, String> {
+pub async fn netease_search(cfg: &Config, q: &str, limit: usize, offset: usize) -> Result<Vec<SearchItem>, String> {
     let logged_in = crate::accounts::cookie_header(cfg, "netease").is_some();
     let url = format!(
-        "https://music.163.com/api/search/get/web?s={}&type=1&limit={}&offset=0",
+        "https://music.163.com/api/search/get/web?s={}&type=1&limit={}&offset={}",
         urlencode(q),
-        limit.clamp(1, 40)
+        limit.clamp(1, 40),
+        offset
     );
     let resp = http_client(false)
         .get(&url)
@@ -377,7 +378,7 @@ pub async fn netease_stream(cfg: &Config, id: &str) -> Result<(String, String), 
     Ok((u.to_string(), NETEAST_REFERER.to_string()))
 }
 
-async fn qq_search_musicu(cfg: &Config, q: &str, limit: usize) -> Result<Vec<SearchItem>, String> {
+async fn qq_search_musicu(cfg: &Config, q: &str, limit: usize, page: usize) -> Result<Vec<SearchItem>, String> {
     let cookie = crate::accounts::cookie_header(cfg, "qq");
     let uin: i64 = crate::accounts::uin(cfg, "qq").and_then(|u| u.parse().ok()).unwrap_or(0);
     let body = json!({
@@ -385,7 +386,7 @@ async fn qq_search_musicu(cfg: &Config, q: &str, limit: usize) -> Result<Vec<Sea
         "req": {
             "method": "DoSearchForQQMusicDesktop",
             "module": "music.search.SearchCgiService",
-            "param": { "num_per_page": limit.clamp(1, 40), "page_num": 1, "query": q, "search_type": 0 }
+            "param": { "num_per_page": limit.clamp(1, 40), "page_num": page.max(1), "query": q, "search_type": 0 }
         }
     });
     let mut req = http_client(false)
@@ -462,14 +463,17 @@ async fn qq_search_smartbox(q: &str) -> Result<Vec<SearchItem>, String> {
         .collect())
 }
 
-pub async fn qq_search(cfg: &Config, q: &str, limit: usize) -> Result<Vec<SearchItem>, String> {
-    let first = qq_search_musicu(cfg, q, limit).await;
+pub async fn qq_search(cfg: &Config, q: &str, limit: usize, page: usize) -> Result<Vec<SearchItem>, String> {
+    let first = qq_search_musicu(cfg, q, limit, page).await;
     if let Ok(v) = &first {
-        if !v.is_empty() {
+        if !v.is_empty() || page > 1 {
             return first;
         }
     }
-    // musicu 返回空/被限流（常表现为 req.code=2001）→ 回退 smartbox
+    // musicu 返回空/被限流（常表现为 req.code=2001）→ 回退 smartbox（仅首页）
+    if page > 1 {
+        return first;
+    }
     let fb = qq_search_smartbox(q).await;
     match fb {
         Ok(v) if !v.is_empty() => Ok(v),
@@ -526,23 +530,25 @@ pub async fn qq_stream(cfg: &Config, mid: &str) -> Result<(String, String), Stri
     Ok((url, QQ_REFERER.to_string()))
 }
 
-/// 聚合搜索（网易云 + QQ音乐，均免登录）。返回交替合并的条目与各源错误提示（不致命）。
-pub async fn search_all(cfg: &Config, q: &str, source: &str, limit: usize) -> (Vec<SearchItem>, Vec<String>) {
+/// 聚合搜索（网易云 + QQ音乐，均免登录），支持分页：page 从 1 开始，每源每页 limit 条。
+pub async fn search_all_page(cfg: &Config, q: &str, source: &str, limit: usize, page: usize) -> (Vec<SearchItem>, Vec<String>, bool) {
     let lim = limit.clamp(1, 30);
+    let page = page.max(1);
+    let offset = (page - 1) * lim;
     let src = source.trim().to_ascii_lowercase();
     let want_ne = src.is_empty() || src == "all" || src == "netease";
     let want_qq = src.is_empty() || src == "all" || src == "qq_music" || src == "qq";
     let (ne_res, qq_res) = tokio::join!(
         async {
             if want_ne {
-                Some(netease_search(cfg, q, lim).await)
+                Some(netease_search(cfg, q, lim, offset).await)
             } else {
                 None
             }
         },
         async {
             if want_qq {
-                Some(qq_search(cfg, q, lim).await)
+                Some(qq_search(cfg, q, lim, page).await)
             } else {
                 None
             }
@@ -566,6 +572,7 @@ pub async fn search_all(cfg: &Config, q: &str, source: &str, limit: usize) -> (V
     let mut items = Vec::new();
     let mut i = 0usize;
     let mut j = 0usize;
+    let has_more = ne.len() >= lim || qq.len() >= lim;
     while (i < ne.len() || j < qq.len()) && items.len() < lim * 2 {
         if i < ne.len() {
             items.push(ne[i].clone());
@@ -576,5 +583,11 @@ pub async fn search_all(cfg: &Config, q: &str, source: &str, limit: usize) -> (V
             j += 1;
         }
     }
+    (items, errs, has_more)
+}
+
+/// 兼容旧调用（KOOK 指令/点歌选版本）：默认第一页
+pub async fn search_all(cfg: &Config, q: &str, source: &str, limit: usize) -> (Vec<SearchItem>, Vec<String>) {
+    let (items, errs, _) = search_all_page(cfg, q, source, limit, 1).await;
     (items, errs)
 }

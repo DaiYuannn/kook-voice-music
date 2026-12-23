@@ -32,20 +32,8 @@ function onDrop(i: number, e: DragEvent) {
   arr.splice(i, 0, moved)
   store.reorder(arr.map((t) => t.id))
 }
-function move(i: number, d: number) {
-  const j = i + d
-  if (j < 0 || j >= items.value.length) return
-  const arr = items.value.slice()
-  const tmp = arr[i]
-  arr[i] = arr[j]
-  arr[j] = tmp
-  store.reorder(arr.map((t) => t.id))
-}
 function moveTop(id: string) {
   void store.queueAction(id, 'top')
-}
-function moveOne(id: string, action: 'up' | 'down') {
-  void store.queueAction(id, action)
 }
 </script>
 
@@ -119,22 +107,6 @@ function moveOne(id: string, action: 'up' | 'down') {
             @click="moveTop(it.id)"
           >
             <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14M12 20V9m0 0l-4 4m4-4l4 4" /></svg>
-          </button>
-          <button
-            class="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/8 hover:text-slate-100 disabled:opacity-30"
-            :disabled="!store.authed || i === 0"
-            title="上移"
-            @click="moveOne(it.id, 'up')"
-          >
-            <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 14l6-6 6 6" /></svg>
-          </button>
-          <button
-            class="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/8 hover:text-slate-100 disabled:opacity-30"
-            :disabled="!store.authed || i === items.length - 1"
-            title="下移"
-            @click="moveOne(it.id, 'down')"
-          >
-            <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 10l6 6 6-6" /></svg>
           </button>
           <button
             class="grid h-7 w-7 place-items-center rounded-md text-slate-500 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-30"

@@ -10,8 +10,11 @@ onMounted(() => { void store.refreshFavorites() })
 // 在线搜索（网易云 + QQ音乐，免登录）
 const q = ref('')
 const searching = ref(false)
+const loadingMore = ref(false)
 const items = ref<SearchItem[]>([])
 const searched = ref(false)
+const page = ref(1)
+const hasMore = ref(false)
 
 // B站 链接解析
 const url = ref('')
@@ -24,14 +27,35 @@ async function doSearch() {
   if (!kw) {
     items.value = []
     searched.value = false
+    hasMore.value = false
     return
   }
   searching.value = true
+  page.value = 1
   try {
-    items.value = await store.search(kw)
+    const r = await store.search(kw, 1)
+    items.value = r.items
+    hasMore.value = r.hasMore
     searched.value = true
   } finally {
     searching.value = false
+  }
+}
+
+async function nextPage() {
+  const kw = q.value.trim()
+  if (!kw || loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
+  try {
+    const next = page.value + 1
+    const r = await store.search(kw, next)
+    const seen = new Set(items.value.map((x) => `${x.source}:${x.source_id}`))
+    const fresh = r.items.filter((x) => !seen.has(`${x.source}:${x.source_id}`))
+    items.value = [...items.value, ...fresh]
+    page.value = next
+    hasMore.value = r.hasMore && fresh.length > 0
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -114,8 +138,8 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
           </div>
           <span class="hidden w-10 shrink-0 text-right text-xs tabular-nums text-slate-400 sm:inline">{{ it.duration_ms ? fmtTime(it.duration_ms) : '-:--' }}</span>
           <button
-            class="shrink-0 rounded-md px-1.5 py-1 text-xs"
-            :class="store.isFavorite(it) ? 'text-amber-300' : 'text-slate-500 hover:text-amber-300'"
+            class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border text-xl leading-none transition-colors"
+            :class="store.isFavorite(it) ? 'border-amber-300/40 bg-amber-400/10 text-amber-300' : 'border-white/10 text-slate-400 hover:border-amber-300/30 hover:text-amber-300'"
             title="收藏"
             @click="store.toggleFavorite(it)"
           >{{ store.isFavorite(it) ? '★' : '☆' }}</button>
@@ -141,6 +165,15 @@ async function addResolved(mode: 'append' | 'next' = 'append') {
           </button>
         </li>
       </ul>
+      <div v-if="searched && items.length" class="mt-3 flex justify-center">
+        <button
+          v-if="hasMore"
+          class="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs font-medium text-emerald-200 hover:bg-emerald-400/10 disabled:opacity-40"
+          :disabled="loadingMore"
+          @click="nextPage"
+        >{{ loadingMore ? '加载中…' : `下一页（第 ${page + 1} 页）` }}</button>
+        <span v-else class="text-[11px] text-slate-600">没有更多结果了</span>
+      </div>
     </div>
 
     <!-- B站链接 -->
