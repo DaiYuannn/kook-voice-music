@@ -311,6 +311,7 @@ mod tests {
             stream_url: None,
             broadcast_allowed: true,
             created_at: 0,
+            count: 1,
         };
         Snapshot {
             current: Some(CurrentTrack {

@@ -4,10 +4,16 @@ mod cache;
 mod config;
 mod core;
 mod db;
+mod dsp;
 mod engine;
+mod invite;
 mod kook;
+mod library;
+mod loudness;
+mod lyrics;
 mod resolver;
 mod state;
+mod stats;
 mod ws;
 
 use std::net::SocketAddr;
@@ -44,6 +50,24 @@ async fn main() -> anyhow::Result<()> {
         let mut g = state.snap.lock().await;
         *g = snap;
         state.sync_audio_atomics(&g);
+    }
+    {
+        let audio = library::load_audio(&pool).await;
+        if let Ok(mut g) = state.audio.write() {
+            *g = audio;
+        }
+    }
+    {
+        let st = state.clone();
+        tokio::spawn(async move {
+            stats::cleanup(&st.db).await;
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                stats::cleanup(&st.db).await;
+            }
+        });
     }
 
     // KOOK Gateway 与音频引擎（无 token 时 gateway 自身会跳过）
@@ -110,7 +134,8 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/url/resolve", post(api::url_resolve))
         .route("/v1/queue", post(api::queue_add).delete(api::queue_clear))
         .route("/v1/queue/reorder", patch(api::queue_reorder))
-        .route("/v1/queue/{id}", delete(api::queue_delete))
+        .route("/v1/queue/batch", post(api::queue_batch))
+        .route("/v1/queue/{id}", patch(api::queue_patch).delete(api::queue_delete))
         .route("/v1/player/play", post(api::player_play))
         .route("/v1/player/pause", post(api::player_pause))
         .route("/v1/player/skip", post(api::player_skip))
@@ -119,7 +144,21 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/player/seek", put(api::player_seek))
         .route("/v1/player/volume", put(api::player_volume))
         .route("/v1/player/mode", put(api::player_mode))
-        .route("/v1/history", get(api::history))
+        .route("/v1/player/audio", get(api::audio_get).put(api::audio_put))
+        .route("/v1/history", get(api::history).delete(api::history_clear))
+        .route("/v1/history/{id}", delete(api::history_delete))
+        .route("/v1/favorites", get(api::favorites_list).post(api::favorites_add))
+        .route("/v1/favorites/{id}", delete(api::favorites_delete))
+        .route("/v1/playlists", get(api::playlists_list).post(api::playlists_create))
+        .route("/v1/playlists/{id}", patch(api::playlists_patch).delete(api::playlists_delete))
+        .route("/v1/playlists/{id}/items", get(api::playlist_items_get).post(api::playlist_items_add))
+        .route("/v1/playlists/{id}/items/{item_id}", delete(api::playlist_item_delete))
+        .route("/v1/playlists/{id}/reorder", patch(api::playlist_reorder))
+        .route("/v1/playlists/{id}/enqueue", post(api::playlist_enqueue))
+        .route("/v1/lyrics", get(api::lyrics))
+        .route("/v1/stats/plays", get(api::plays_stats))
+        .route("/v1/invite", post(api::invite_create))
+        .route("/v1/invite/redeem", post(api::invite_redeem))
         .route("/v1/cache/evict", post(api::cache_evict))
         .route("/v1/accounts", get(accounts::status))
         .route("/v1/accounts/{provider}/qr", post(accounts::start_qr))
@@ -160,7 +199,10 @@ async fn access_guard(State(st): State<AppState>, req: Request, next: Next) -> R
         return next.run(req).await;
     };
     let path = req.uri().path().to_string();
-    let protected = (path.starts_with("/api/") && path != "/api/v1/health") || path == "/ws";
+    let protected = (path.starts_with("/api/")
+        && path != "/api/v1/health"
+        && path != "/api/v1/invite/redeem")
+        || path == "/ws";
     if protected {
         let from_header = req
             .headers()

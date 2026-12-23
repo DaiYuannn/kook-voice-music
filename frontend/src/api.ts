@@ -1,4 +1,4 @@
-import type { HistoryItem, ResolvedMedia, SearchItem, Snapshot } from './types'
+import type { AudioMeta, FavoriteItem, HistoryItem, InviteInfo, LyricsPayload, Playlist, PlaylistItem, PlaysReport, ResolvedMedia, SearchItem, Snapshot, TrackRef } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -77,6 +77,8 @@ export const api = {
   queueAdd: (body: {
     token?: string
     requested_by?: string
+    mode?: 'append' | 'next' | 'now'
+    autoplay?: boolean
     source?: string
     source_id?: string
     title?: string
@@ -84,7 +86,11 @@ export const api = {
     album?: string | null
     cover_url?: string | null
     duration_ms?: number | null
-  }) => req<Snapshot>('POST', '/api/v1/queue', {...body,autoplay:true}),
+  }) => req<Snapshot>('POST', '/api/v1/queue', {...body,autoplay: body.autoplay ?? true}),
+  queueBatch: (items: TrackRef[], mode: 'append' | 'next' = 'append', requested_by?: string) =>
+    req<Snapshot>('POST', '/api/v1/queue/batch', { items, mode, requested_by }),
+  queueAction: (id: string, action: 'top' | 'up' | 'down', revision?: number) =>
+    req<Snapshot>('PATCH', `/api/v1/queue/${encodeURIComponent(id)}`, { action, revision }, revision),
   reorder: (ids: string[], revision?: number) =>
     req<Snapshot>('PATCH', '/api/v1/queue/reorder', { ids, revision }),
   queueDelete: (id: string) => req<Snapshot>('DELETE', `/api/v1/queue/${encodeURIComponent(id)}`),
@@ -118,4 +124,35 @@ export const api = {
       `/api/v1/accounts/${provider}/cookie`,
       { cookie },
     ),
+  historyDelete: (id: number) => req<{ ok: boolean }>('DELETE', `/api/v1/history/${id}`),
+  historyClear: () => req<{ ok: boolean }>('DELETE', '/api/v1/history'),
+  favorites: () => req<{ items: FavoriteItem[] }>('GET', '/api/v1/favorites'),
+  favoriteAdd: (item: TrackRef, requested_by?: string) =>
+    req<FavoriteItem>('POST', '/api/v1/favorites', { ...item, requested_by }),
+  favoriteDelete: (id: number) => req<{ ok: boolean }>('DELETE', `/api/v1/favorites/${id}`),
+  playlists: () => req<{ items: Playlist[] }>('GET', '/api/v1/playlists'),
+  playlistCreate: (name: string, requested_by?: string) =>
+    req<Playlist>('POST', '/api/v1/playlists', { name, requested_by }),
+  playlistRename: (id: string, name: string) => req<{ ok: boolean }>('PATCH', `/api/v1/playlists/${encodeURIComponent(id)}`, { name }),
+  playlistDelete: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/playlists/${encodeURIComponent(id)}`),
+  playlistItems: (id: string) =>
+    req<{ id: string; name: string; items: PlaylistItem[] }>('GET', `/api/v1/playlists/${encodeURIComponent(id)}/items`),
+  playlistAddItems: (id: string, items: TrackRef[]) =>
+    req<{ added: number }>('POST', `/api/v1/playlists/${encodeURIComponent(id)}/items`, { items }),
+  playlistRemoveItem: (id: string, itemId: number) =>
+    req<{ ok: boolean }>('DELETE', `/api/v1/playlists/${encodeURIComponent(id)}/items/${itemId}`),
+  playlistReorder: (id: string, ids: number[]) =>
+    req<{ ok: boolean }>('PATCH', `/api/v1/playlists/${encodeURIComponent(id)}/reorder`, { ids }),
+  playlistEnqueue: (id: string, mode: 'append' | 'next' = 'append', requested_by?: string) =>
+    req<Snapshot>('POST', `/api/v1/playlists/${encodeURIComponent(id)}/enqueue`, { mode, requested_by }),
+  lyrics: (source: string, source_id: string) =>
+    req<LyricsPayload>('GET', `/api/v1/lyrics?source=${encodeURIComponent(source)}&source_id=${encodeURIComponent(source_id)}`),
+  audioGet: () => req<AudioMeta>('GET', '/api/v1/player/audio'),
+  audioPut: (body: Partial<{ normalize: boolean; target_lufs: number; eq_preset: string; eq_gains: number[]; bass_boost: number }>) =>
+    req<AudioMeta>('PUT', '/api/v1/player/audio', body),
+  plays: (range = '7d', limit = 20, user?: string) =>
+    req<PlaysReport>('GET', `/api/v1/stats/plays?range=${encodeURIComponent(range)}&limit=${limit}${user ? `&user=${encodeURIComponent(user)}` : ''}`),
+  invite: (ttlHours = 24, maxUses = 0) =>
+    req<InviteInfo>('POST', '/api/v1/invite', { ttl_hours: ttlHours, max_uses: maxUses }),
+  redeemInvite: (token: string) => req<{ ok: boolean; auth_required: boolean }>('POST', '/api/v1/invite/redeem', { token }),
 }

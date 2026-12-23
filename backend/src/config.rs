@@ -22,6 +22,8 @@ pub struct Config {
     pub access_token: Option<String>,
     /// Opus 编码复杂度 0-10（默认 8；越高音质越好，32kbps 音乐建议 ≥6）
     pub opus_complexity: u32,
+    /// 对外公开地址（用于生成手机扫码链接/二维码）
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -47,6 +49,7 @@ impl Config {
             voice_idle_leave_secs: env("KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS", "300").parse().unwrap_or(300),
             access_token: opt("KOOK_MUSIC_ACCESS_TOKEN"),
             opus_complexity: env("KOOK_MUSIC_OPUS_COMPLEXITY", "8").parse().unwrap_or(8).min(10),
+            public_url: opt("KOOK_MUSIC_PUBLIC_URL").map(|s| s.trim_end_matches('/').to_string()),
         }
     }
 }

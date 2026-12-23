@@ -38,3 +38,25 @@ input[type="range"] {
 .fade-leave-to {
   opacity: 0;
 }
+
+@media (max-width: 768px) {
+  input, select, textarea, button { font-size: 16px; }
+  body { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+.btn-ghost {
+  border-radius: 0.5rem; border: 1px solid rgba(255,255,255,0.1);
+  padding: 0.375rem 0.625rem; font-size: 11px; color: #cbd5e1; background: transparent;
+}
+.btn-ghost:hover { background: rgba(255,255,255,0.05); }
+.btn-ghost:disabled { opacity: 0.4; }
+.btn-primary {
+  border-radius: 0.5rem; padding: 0.375rem 0.625rem; font-size: 11px; font-weight: 500;
+  background: #5ee6c0; color: #062a22;
+}
+.btn-primary:hover { background: #7cf0d0; }
+.btn-mini {
+  flex-shrink: 0; border-radius: 0.375rem; padding: 0.25rem 0.5rem; font-size: 11px; color: #cbd5e1;
+}
+.btn-mini:hover { background: rgba(255,255,255,0.1); }
+.btn-mini:disabled { opacity: 0.3; }

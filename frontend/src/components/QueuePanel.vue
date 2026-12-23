@@ -41,6 +41,12 @@ function move(i: number, d: number) {
   arr[j] = tmp
   store.reorder(arr.map((t) => t.id))
 }
+function moveTop(id: string) {
+  void store.queueAction(id, 'top')
+}
+function moveOne(id: string, action: 'up' | 'down') {
+  void store.queueAction(id, action)
+}
 </script>
 
 <template>
@@ -94,7 +100,10 @@ function move(i: number, d: number) {
         </span>
         <span class="w-4 shrink-0 text-center text-xs tabular-nums text-slate-500">{{ i + 1 }}</span>
         <div class="min-w-0 flex-1">
-          <div class="truncate text-sm font-medium">{{ it.title }}</div>
+          <div class="flex items-center gap-1.5">
+            <span class="truncate text-sm font-medium">{{ it.title }}</span>
+            <span v-if="(it.count ?? 1) > 1" class="shrink-0 rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">×{{ it.count }}</span>
+          </div>
           <div class="mt-0.5 truncate text-[11px] text-slate-400">
             {{ it.artist || '未知歌手' }} · {{ sourceLabel(it.source) }} · 点歌人 {{ it.requested_by }}
           </div>
@@ -104,10 +113,18 @@ function move(i: number, d: number) {
         </span>
         <div class="flex shrink-0 items-center gap-0.5">
           <button
+            class="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/8 hover:text-emerald-300 disabled:opacity-30"
+            :disabled="!store.authed || i === 0"
+            title="置顶（下一首播放）"
+            @click="moveTop(it.id)"
+          >
+            <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14M12 20V9m0 0l-4 4m4-4l4 4" /></svg>
+          </button>
+          <button
             class="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/8 hover:text-slate-100 disabled:opacity-30"
             :disabled="!store.authed || i === 0"
             title="上移"
-            @click="move(i, -1)"
+            @click="moveOne(it.id, 'up')"
           >
             <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 14l6-6 6 6" /></svg>
           </button>
@@ -115,7 +132,7 @@ function move(i: number, d: number) {
             class="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/8 hover:text-slate-100 disabled:opacity-30"
             :disabled="!store.authed || i === items.length - 1"
             title="下移"
-            @click="move(i, 1)"
+            @click="moveOne(it.id, 'down')"
           >
             <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 10l6 6 6-6" /></svg>
           </button>

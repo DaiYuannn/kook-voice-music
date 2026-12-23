@@ -250,6 +250,12 @@ func wndProc(hwnd, msg, wparam, lparam uintptr) (r uintptr) {
 				pShowWindow.Call(hwnd, swShow)
 				pSetForegroundWindow.Call(hwnd)
 			}
+		case 15:
+			if !a.onboarding && !a.settingsOpen {
+				a.openShare()
+				pShowWindow.Call(hwnd, swShow)
+				pSetForegroundWindow.Call(hwnd)
+			}
 		case tbBtnPrev:
 			if a.cli != nil {
 				if a.st.Current != nil {

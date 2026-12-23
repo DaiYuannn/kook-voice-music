@@ -15,7 +15,7 @@
 | `KOOK_MUSIC_ACCESS_TOKEN` | 空 | 可选访问口令；设置后除 `/api/v1/health` 外的 `/api/*` 与 `/ws` 都需要口令。空 = 关闭（朋友共享） |
 | `KOOK_MUSIC_PANEL_CHANNEL_ID` | 空 | KOOK 控制卡片允许使用的文字频道 id；空 = 任意频道可用 |
 | `KOOK_MUSIC_PANEL_MESSAGE_ID` | 空 | 可选：重启后复用原面板消息 id（需同时配置 PANEL_CHANNEL_ID） |
-| `KOOK_MUSIC_PUBLIC_URL` | 空 | KOOK 控制卡片「网页点歌」按钮跳转地址（如 `https://music.example.com/`）；空则不显示该按钮 |
+| `KOOK_MUSIC_PUBLIC_URL` | 空 | 对外公开地址（如 `https://music.example.com/`）：KOOK 控制卡片「网页点歌」按钮 + 手机扫码邀请链接/二维码的基地址 |
 | `KOOK_MUSIC_VOICE_IDLE_LEAVE_SECS` | `300` | 空闲（无歌在播/暂停）多少秒后自动 `voice/leave` 并清空媒体缓存（只保留队列歌曲）；`0` = 不自动离开（留在频道，每 45s `keep-alive` 保活） |
 | `KOOK_MUSIC_FFMPEG` | `ffmpeg` | FFmpeg 可执行文件（需带 libopus 编码器、能解码 mp3/aac/m4a/flac 等） |
 | `KOOK_BOT_TOKEN` | 空 | KOOK 机器人 Token（**必填**，否则 Gateway 不启动） |

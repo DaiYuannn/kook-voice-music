@@ -45,6 +45,8 @@ impl RepeatMode {
     }
 }
 
+fn default_count() -> u32 { 1 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     pub id: String,
@@ -60,6 +62,64 @@ pub struct Track {
     pub requested_by: String,
     pub broadcast_allowed: bool,
     pub created_at: i64,
+    /// 队列中同曲合并的待播次数（当前播放中的曲目恒为 1）
+    #[serde(default = "default_count")]
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TrackRef {
+    pub source: String,
+    pub source_id: Option<String>,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+    #[serde(default)]
+    pub count: u32,
+}
+
+impl TrackRef {
+    pub fn to_track(&self, by: &str) -> Track {
+        Track {
+            id: format!("q-{}", crate::resolver::random_token(12)),
+            source: self.source.clone(),
+            source_id: self.source_id.clone().filter(|s| !s.is_empty()),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            cover_url: self.cover_url.clone(),
+            duration_ms: self.duration_ms,
+            local_path: None,
+            stream_url: None,
+            requested_by: by.to_string(),
+            broadcast_allowed: true,
+            created_at: now_ms(),
+            count: 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AudioSettings {
+    pub normalize: bool,
+    pub target_lufs: f32,
+    pub eq_preset: String,
+    pub eq_gains: [f32; 10],
+    pub bass_boost: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            normalize: true,
+            target_lufs: -16.0,
+            eq_preset: "flat".into(),
+            eq_gains: [0.0; 10],
+            bass_boost: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -159,6 +219,8 @@ pub struct SharedState {
     pub audio_paused: AtomicBool,
     resumed: tokio::sync::Notify,
     pub audio_volume: AtomicU8,
+    /// 响度归一化 / 均衡器设置（引擎每帧读取，变更由 API 持锁写入）
+    pub audio: RwLock<AudioSettings>,
 }
 
 pub type AppState = Arc<SharedState>;
@@ -177,6 +239,7 @@ impl SharedState {
             audio_paused: AtomicBool::new(true),
             resumed: tokio::sync::Notify::new(),
             audio_volume: AtomicU8::new(80),
+            audio: RwLock::new(AudioSettings::default()),
         }
     }
 
@@ -248,8 +311,8 @@ async fn persist_snapshot(db: &SqlitePool, s: &Snapshot, old: Option<&[Track]>) 
     }
     for (i, t) in s.queue.iter().enumerate().skip(prefix) {
         sqlx::query(
-            "INSERT INTO queue_items (id, position, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO queue_items (id, position, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at, count)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&t.id)
         .bind(i as i64)
@@ -265,6 +328,7 @@ async fn persist_snapshot(db: &SqlitePool, s: &Snapshot, old: Option<&[Track]>) 
         .bind(&t.requested_by)
         .bind(if t.broadcast_allowed { 1_i64 } else { 0_i64 })
         .bind(t.created_at)
+        .bind(t.count.max(1) as i64)
         .execute(&mut *tx)
         .await?;
     }
@@ -335,13 +399,15 @@ mod light_tests {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1)
             .connect("sqlite::memory:").await.unwrap();
         sqlx::raw_sql(include_str!("../migrations/0001_init.sql")).execute(&pool).await.unwrap();
+        sqlx::raw_sql(include_str!("../migrations/0002_plus.sql")).execute(&pool).await.unwrap();
+        sqlx::raw_sql("ALTER TABLE queue_items ADD COLUMN count INTEGER NOT NULL DEFAULT 1").execute(&pool).await.unwrap();
         SharedState::new(pool, Config::from_env())
     }
 
     fn track(id: &str) -> Track {
         Track {id:id.into(), source:"local".into(), source_id:None, title:id.into(),
             artist:None, album:None, cover_url:None, duration_ms:None, local_path:None,
-            stream_url:None, requested_by:"test".into(), broadcast_allowed:true, created_at:0}
+            stream_url:None, requested_by:"test".into(), broadcast_allowed:true, created_at:0, count:1}
     }
 
     #[tokio::test]

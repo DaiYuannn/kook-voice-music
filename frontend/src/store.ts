@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api, ApiError, getAccessToken, setAccessToken } from './api'
-import type { HistoryItem, ResolvedMedia, SearchItem, Snapshot, Track } from './types'
+import type { AudioMeta, FavoriteItem, HistoryItem, LyricsPayload, Playlist, PlaylistItem, PlaysReport, ResolvedMedia, SearchItem, Snapshot, Track, TrackRef } from './types'
 
 export const usePlayerStore = defineStore('player', () => {
   const snapshot = ref<Snapshot | null>(null)
@@ -13,6 +13,30 @@ export const usePlayerStore = defineStore('player', () => {
   const skew = ref(0)
   const lastNotice = ref('')
   const recent = ref<HistoryItem[]>([])
+  const userId = ref('朋友')
+  try {
+    const saved = localStorage.getItem('km_user')
+    if (saved) userId.value = saved
+    else {
+      const generated = '朋友' + Math.floor(1000 + Math.random() * 9000)
+      userId.value = generated
+      localStorage.setItem('km_user', generated)
+    }
+  } catch {}
+  function setUser(name: string) {
+    const v = name.trim().slice(0, 24)
+    if (!v) return
+    userId.value = v
+    try { localStorage.setItem('km_user', v) } catch {}
+  }
+  const favorites = ref<FavoriteItem[]>([])
+  const playlists = ref<Playlist[]>([])
+  const activePlaylistId = ref('')
+  const activePlaylistItems = ref<PlaylistItem[]>([])
+  const lyrics = ref<LyricsPayload | null>(null)
+  const audioMeta = ref<AudioMeta | null>(null)
+  const playsReport = ref<PlaysReport | null>(null)
+  let lyricsKey = ''
   /** 服务端启用访问口令且未通过校验时为 true */
   const needToken = ref(false)
   let historyTimer: number | undefined
@@ -61,6 +85,25 @@ export const usePlayerStore = defineStore('player', () => {
       lastNotice.value = ''
     }
     if (changedSong) scheduleHistory()
+    const lk = s.current ? `${s.current.source}:${s.current.source_id || s.current.title}` : ''
+    if (lk !== lyricsKey) {
+      lyricsKey = lk
+      lyrics.value = null
+      if (s.current && s.current.source_id && (s.current.source === 'netease' || s.current.source === 'qq_music')) {
+        const cur = s.current
+        void loadLyrics(cur.source, cur.source_id)
+      }
+    }
+  }
+
+  async function loadLyrics(source: string, sourceId: string) {
+    const key = `${source}:${sourceId}`
+    try {
+      const r = await api.lyrics(source, sourceId)
+      if (lyricsKey === key) lyrics.value = r
+    } catch {
+      if (lyricsKey === key) lyrics.value = null
+    }
   }
 
   function serverNow(): number {
@@ -155,6 +198,20 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function init() {
+    try {
+      const u = new URL(location.href)
+      const invite = u.searchParams.get('invite')
+      if (invite) {
+        try {
+          await api.redeemInvite(invite)
+          notify('已通过扫码链接进入')
+        } catch (e) {
+          notify((e as Error).message || '邀请链接已失效', 'err')
+        }
+        u.searchParams.delete('invite')
+        history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash)
+      }
+    } catch {}
     connectWs()
     void refreshHistory()
     let pending = false
@@ -222,26 +279,126 @@ export const usePlayerStore = defineStore('player', () => {
     return r.items
   }
 
-  async function addTrack(item: SearchItem) {
+  async function addTrack(item: SearchItem | TrackRef, mode: 'append' | 'next' | 'now' = 'append') {
+    const hadCurrent = !!snapshot.value?.current
     const s = await run(
       api.queueAdd({
         source: item.source,
-        source_id: item.source_id,
+        source_id: item.source_id || '',
         title: item.title,
         artist: item.artist,
         album: item.album,
         cover_url: item.cover_url,
         duration_ms: item.duration_ms,
+        requested_by: userId.value,
+        mode,
       }),
     )
     if (!s) return
     applySnapshot(s)
-    if (!s.current) {
-      const p = await run(api.play(s.revision))
-      if (p) { applySnapshot(p); notify('已开始播放') }
-    } else {
-      notify('已加入队列')
+    if (mode === 'next') notify('下一首播放')
+    else if (mode === 'now') notify('已开始播放')
+    else if (!hadCurrent && s.current) notify('已开始播放')
+    else notify('已加入队列')
+  }
+
+  async function addBatch(items: TrackRef[], mode: 'append' | 'next' = 'append') {
+    if (!items.length) return
+    const s = await run(api.queueBatch(items, mode, userId.value), mode === 'next' ? '已加入下一首播放' : '已批量加入队列')
+    if (s) applySnapshot(s)
+  }
+
+  async function queueAction(id: string, action: 'top' | 'up' | 'down') {
+    const s = await run(api.queueAction(id, action, snapshot.value?.revision))
+    if (s) applySnapshot(s)
+    else await refresh()
+  }
+
+  async function refreshFavorites() {
+    try { favorites.value = (await api.favorites()).items } catch {}
+  }
+  function isFavorite(item: { source: string; source_id?: string | null }) {
+    return favorites.value.some((f) => f.source === item.source && f.source_id === item.source_id)
+  }
+  async function addFavorite(item: TrackRef) {
+    const r = await run(api.favoriteAdd(item, userId.value), '已收藏')
+    if (r) await refreshFavorites()
+  }
+  async function removeFavorite(id: number) {
+    const r = await run(api.favoriteDelete(id), '已取消收藏')
+    if (r) await refreshFavorites()
+  }
+  async function toggleFavorite(item: TrackRef) {
+    const found = favorites.value.find((f) => f.source === item.source && f.source_id === item.source_id)
+    if (found) await removeFavorite(found.id)
+    else await addFavorite(item)
+  }
+
+  async function refreshPlaylists() {
+    try { playlists.value = (await api.playlists()).items } catch {}
+  }
+  async function createPlaylist(name: string) {
+    const r = await run(api.playlistCreate(name, userId.value), '已创建歌单')
+    if (r) await refreshPlaylists()
+    return r
+  }
+  async function renamePlaylist(id: string, name: string) {
+    const r = await run(api.playlistRename(id, name), '已重命名')
+    if (r) await refreshPlaylists()
+  }
+  async function deletePlaylist(id: string) {
+    const r = await run(api.playlistDelete(id), '已删除歌单')
+    if (r) {
+      if (activePlaylistId.value === id) { activePlaylistId.value = ''; activePlaylistItems.value = [] }
+      await refreshPlaylists()
     }
+  }
+  async function openPlaylist(id: string) {
+    activePlaylistId.value = id
+    try { activePlaylistItems.value = (await api.playlistItems(id)).items } catch { activePlaylistItems.value = [] }
+  }
+  async function addToPlaylist(playlistId: string, items: TrackRef[]) {
+    const r = await run(api.playlistAddItems(playlistId, items))
+    if (r) {
+      notify(r.added ? `已加入歌单（${r.added} 首）` : '歌单里已存在这些歌曲')
+      await refreshPlaylists()
+      if (activePlaylistId.value === playlistId) await openPlaylist(playlistId)
+    }
+  }
+  async function removePlaylistItem(playlistId: string, itemId: number) {
+    const r = await run(api.playlistRemoveItem(playlistId, itemId))
+    if (r) { await openPlaylist(playlistId); await refreshPlaylists() }
+  }
+  async function reorderPlaylist(playlistId: string, ids: number[]) {
+    const r = await run(api.playlistReorder(playlistId, ids))
+    if (r) await openPlaylist(playlistId)
+  }
+  async function enqueuePlaylist(id: string, mode: 'append' | 'next' = 'append') {
+    const s = await run(api.playlistEnqueue(id, mode, userId.value), mode === 'next' ? '歌单已加入下一首' : '歌单已全部加入队列')
+    if (s) applySnapshot(s)
+  }
+
+  async function deleteHistoryItem(id: number) {
+    const r = await run(api.historyDelete(id), '已删除记录')
+    if (r) { await refreshHistory() }
+  }
+  async function clearHistory() {
+    const r = await run(api.historyClear(), '已清空最近播放')
+    if (r) recent.value = []
+  }
+
+  async function loadAudio() {
+    try { audioMeta.value = await api.audioGet() } catch {}
+  }
+  async function saveAudio(body: Partial<{ normalize: boolean; target_lufs: number; eq_preset: string; eq_gains: number[]; bass_boost: number }>, okMsg = '音效已应用') {
+    const r = await run(api.audioPut(body), okMsg)
+    if (r) audioMeta.value = r
+  }
+  async function loadPlays(range = '7d') {
+    try { playsReport.value = await api.plays(range, 20, userId.value) } catch {}
+  }
+  async function createInvite(ttlHours = 24) {
+    return await run(api.invite(ttlHours, 0))
   }
 
   async function resolve(url: string): Promise<ResolvedMedia | null> {
@@ -250,7 +407,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /** 最近播放点一下：按记录里的来源信息重新点歌（空闲即播，在播则入队） */
-  async function replayHistory(h: HistoryItem) {
+  async function replayHistory(h: HistoryItem, mode: 'append' | 'next' | 'now' = 'append') {
     if (!h.source || !h.source_id) {
       notify('这条播放记录缺少来源信息，无法重播（重新搜索点歌一次即可生成可重播记录）', 'err')
       return
@@ -263,11 +420,11 @@ export const usePlayerStore = defineStore('player', () => {
       album: h.album ?? null,
       cover_url: h.cover_url ?? null,
       duration_ms: h.duration_ms ?? null,
-    })
+    }, mode)
   }
 
-  async function addToken(token: string) {
-    const s = await run(api.queueAdd({ token }))
+  async function addToken(token: string, mode: 'append' | 'next' | 'now' = 'append') {
+    const s = await run(api.queueAdd({ token, mode, requested_by: userId.value }))
     if (!s) return
     applySnapshot(s)
     if (!s.current) {
@@ -353,6 +510,8 @@ export const usePlayerStore = defineStore('player', () => {
     needToken,
     authed,
     username,
+    userId,
+    setUser,
     wsStatus,
     toast,
     skew,
@@ -364,10 +523,12 @@ export const usePlayerStore = defineStore('player', () => {
     submitToken,
     search,
     addTrack,
+    addBatch,
     replayHistory,
     resolve,
     addToken,
     reorder,
+    queueAction,
     remove,
     clearQueue,
     play,
@@ -380,6 +541,34 @@ export const usePlayerStore = defineStore('player', () => {
     cycleRepeat,
     toggleShuffle,
     history,
+    favorites,
+    refreshFavorites,
+    isFavorite,
+    addFavorite,
+    removeFavorite,
+    toggleFavorite,
+    playlists,
+    activePlaylistId,
+    activePlaylistItems,
+    refreshPlaylists,
+    createPlaylist,
+    renamePlaylist,
+    deletePlaylist,
+    openPlaylist,
+    addToPlaylist,
+    removePlaylistItem,
+    reorderPlaylist,
+    enqueuePlaylist,
+    deleteHistoryItem,
+    clearHistory,
+    lyrics,
+    loadLyrics,
+    audioMeta,
+    loadAudio,
+    saveAudio,
+    playsReport,
+    loadPlays,
+    createInvite,
   }
 })
 

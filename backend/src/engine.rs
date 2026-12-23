@@ -326,6 +326,18 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
 
     // FFmpeg：解码 → s16le 48k stereo stdout（只做解码/重采样，不碰网络）
     let ffmpeg_bin = std::env::var("KOOK_MUSIC_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+
+    // 响度归一化：离线分析结果命中则直接得到线性增益；缺失则后台异步分析（当前按 0dB）
+    let audio_cfg = st.audio.read().map(|g| g.clone()).unwrap_or_default();
+    let norm_mult = if audio_cfg.normalize {
+        match crate::loudness::ensure_gain(&st.db, &cur.track, &input, audio_cfg.target_lufs, &ffmpeg_bin).await {
+            Some(db) => 10f32.powf(db / 20.0).clamp(0.1, 4.0),
+            None => 1.0,
+        }
+    } else {
+        1.0
+    };
+
     let mut cmd = Command::new(&ffmpeg_bin);
     cmd.arg("-hide_banner")
         .arg("-loglevel")
@@ -416,6 +428,8 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     let mut ticker = tokio::time::interval(Duration::from_millis(20));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;
+    let mut audio_last = audio_cfg.clone();
+    let mut eq_chain = crate::dsp::Chain::new(&audio_last, 48000.0);
 
     STREAMING.store(true, Ordering::Relaxed);
     st.update(|sn| sn.notice = None).await;
@@ -437,15 +451,30 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
                 break;
             }
         }
-        let vol = st.audio_volume.load(Ordering::Relaxed) as f32 / 100.0;
-        if (vol - 1.0).abs() < 0.001 {
-            for i in 0..1920 {
-                pcm[i] = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
+        let cur_audio = st.audio.read().map(|g| g.clone()).unwrap_or_default();
+        if cur_audio != audio_last {
+            eq_chain = crate::dsp::Chain::new(&cur_audio, 48000.0);
+            audio_last = cur_audio;
+        }
+        let vol = st.audio_volume.load(Ordering::Relaxed) as f32 / 100.0 * norm_mult;
+        if eq_chain.flat {
+            if (vol - 1.0).abs() < 0.001 {
+                for i in 0..1920 {
+                    pcm[i] = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
+                }
+            } else {
+                for i in 0..1920 {
+                    let s = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]) as f32;
+                    pcm[i] = (s * vol).round().clamp(-32768.0, 32767.0) as i16;
+                }
             }
         } else {
-            for i in 0..1920 {
-                let s = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]) as f32;
-                pcm[i] = (s * vol).round().clamp(-32768.0, 32767.0) as i16;
+            for f in 0..960 {
+                let l = i16::from_le_bytes([buf[f * 4], buf[f * 4 + 1]]) as f32;
+                let r = i16::from_le_bytes([buf[f * 4 + 2], buf[f * 4 + 3]]) as f32;
+                let (l, r) = eq_chain.process(l, r);
+                pcm[f * 2] = (l * vol).round().clamp(-32768.0, 32767.0) as i16;
+                pcm[f * 2 + 1] = (r * vol).round().clamp(-32768.0, 32767.0) as i16;
             }
         }
         let len = match enc.encode(&pcm, &mut packet[12..]) {
@@ -478,6 +507,9 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
     tracing::info!(title = %cur.track.title, eof, "playback ended");
 
     if eof {
+        let db = st.db.clone();
+        let tr = cur.track.clone();
+        tokio::spawn(async move { crate::stats::mark_completed(&db, &tr).await; });
         let _ = core::skip_if_current(&st, &cur.track.id).await;
     }
 }

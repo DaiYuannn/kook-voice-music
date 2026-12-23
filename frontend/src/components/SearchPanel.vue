@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { usePlayerStore } from '../store'
 import { fmtTime, sourceLabel } from '../format'
 import type { ResolvedMedia, SearchItem } from '../types'
 
 const store = usePlayerStore()
+onMounted(() => { void store.refreshFavorites() })
 
 // 在线搜索（网易云 + QQ音乐，免登录）
 const q = ref('')
@@ -50,11 +51,13 @@ async function doResolve() {
   }
 }
 
-async function addResolved() {
+async function addResolved(mode: 'append' | 'next' = 'append') {
   if (!resolved.value) return
-  await store.addToken(resolved.value.token)
-  resolved.value = null
-  url.value = ''
+  await store.addToken(resolved.value.token, mode)
+  if (mode === 'append') {
+    resolved.value = null
+    url.value = ''
+  }
 }
 </script>
 
@@ -111,10 +114,28 @@ async function addResolved() {
           </div>
           <span class="hidden w-10 shrink-0 text-right text-xs tabular-nums text-slate-400 sm:inline">{{ it.duration_ms ? fmtTime(it.duration_ms) : '-:--' }}</span>
           <button
+            class="shrink-0 rounded-md px-1.5 py-1 text-xs"
+            :class="store.isFavorite(it) ? 'text-amber-300' : 'text-slate-500 hover:text-amber-300'"
+            title="收藏"
+            @click="store.toggleFavorite(it)"
+          >{{ store.isFavorite(it) ? '★' : '☆' }}</button>
+          <button
+            class="shrink-0 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-35"
+            :disabled="!!it.vip"
+            title="下一首播放（插队到队首）"
+            @click="store.addTrack(it, 'next')"
+          >下一首</button>
+          <button
+            class="hidden shrink-0 rounded-lg border border-emerald-400/30 px-2.5 py-1.5 text-xs text-emerald-200 hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:opacity-35 sm:inline-block"
+            :disabled="!!it.vip"
+            title="插队立即播放（当前曲放回队首）"
+            @click="store.addTrack(it, 'now')"
+          >立即播</button>
+          <button
             class="shrink-0 rounded-lg bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/10 disabled:hover:bg-transparent"
             :disabled="!!it.vip"
             :title="it.vip ? '网易云会员/付费歌曲，免登录不可播放；可去 B站 找同名视频粘贴链接' : '加入队列'"
-            @click="store.addTrack(it)"
+            @click="store.addTrack(it, 'append')"
           >
             {{ it.vip ? '需会员' : '点歌' }}
           </button>
@@ -160,7 +181,8 @@ async function addResolved() {
           </div>
           <div class="mt-1.5 flex items-center gap-2">
             <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">仅音频</span>
-            <button class="ml-auto rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-medium text-[#062a22] hover:bg-emerald-300" @click="addResolved">加入队列</button>
+            <button class="ml-auto rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/5" @click="addResolved('next')">下一首</button>
+            <button class="rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-medium text-[#062a22] hover:bg-emerald-300" @click="addResolved('append')">加入队列</button>
           </div>
         </div>
       </div>

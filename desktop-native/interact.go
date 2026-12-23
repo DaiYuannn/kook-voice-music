@@ -251,6 +251,7 @@ func (a *App) showBarMenu() {
 	menu, _, _ := pCreatePopupMenu.Call()
 	pAppendMenuW.Call(menu, mfString, 14, uintptr(unsafe.Pointer(u16("打开主窗口"))))
 	pAppendMenuW.Call(menu, mfString, 11, uintptr(unsafe.Pointer(u16("设置"))))
+	pAppendMenuW.Call(menu, mfString, 15, uintptr(unsafe.Pointer(u16("手机扫码"))))
 	pAppendMenuW.Call(menu, mfString, 12, uintptr(unsafe.Pointer(u16("隐藏到托盘"))))
 	pAppendMenuW.Call(menu, mfString, 13, uintptr(unsafe.Pointer(u16("退出"))))
 	pt := getCursorPos()

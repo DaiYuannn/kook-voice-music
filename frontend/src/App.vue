@@ -5,9 +5,16 @@ import PlayerCard from './components/PlayerCard.vue'
 import SearchPanel from './components/SearchPanel.vue'
 import QueuePanel from './components/QueuePanel.vue'
 import AccountBar from './components/AccountBar.vue'
+import LibraryPanel from './components/LibraryPanel.vue'
+import StatsPanel from './components/StatsPanel.vue'
+import AudioPanel from './components/AudioPanel.vue'
+import LyricsPanel from './components/LyricsPanel.vue'
+import ShareModal from './components/ShareModal.vue'
 
 const store = usePlayerStore()
 const showAccounts = ref(false)
+const showShare = ref(false)
+const view = ref<'main' | 'library' | 'stats' | 'audio'>('main')
 onMounted(() => store.init())
 
 // 可选访问口令（服务端配置 KOOK_MUSIC_ACCESS_TOKEN 时启用）
@@ -23,6 +30,16 @@ async function submitToken() {
   if (ok) tokenInput.value = ''
   else tokenErr.value = '口令不正确，请重试'
 }
+function renameUser() {
+  const name = window.prompt('设置你的点歌昵称（用于「我的点歌记录」与统计）', store.userId)
+  if (name && name.trim()) store.setUser(name)
+}
+const navs: { id: typeof view.value; label: string }[] = [
+  { id: 'main', label: '播放台' },
+  { id: 'library', label: '收藏歌单' },
+  { id: 'stats', label: '榜单' },
+  { id: 'audio', label: '音效' },
+]
 </script>
 
 <template>
@@ -30,7 +47,7 @@ async function submitToken() {
     <div v-if="store.needToken" class="fixed inset-0 z-[100] grid place-items-center bg-[#070b16]/95 p-4">
       <div class="w-full max-w-xs rounded-2xl border border-white/10 bg-[#101830] p-6 text-center shadow-2xl">
         <div class="text-sm font-semibold">需要访问口令</div>
-        <p class="mt-1 text-xs text-slate-400">这个点歌台开启了访问保护，输入口令后进入</p>
+        <p class="mt-1 text-xs text-slate-400">这个点歌台开启了访问保护，输入口令后进入（手机扫码邀请会自动登录）</p>
         <input
           v-model="tokenInput"
           type="password"
@@ -48,7 +65,7 @@ async function submitToken() {
     </div>
 
     <header class="sticky top-0 z-20 border-b border-white/5 bg-[#0b1117]">
-      <div class="mx-auto flex h-12 w-full max-w-[1500px] items-center gap-3 px-4">
+      <div class="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
         <span class="grid h-7 w-7 place-items-center rounded-lg bg-emerald-400 text-xs font-bold text-[#062a22]">蟹</span>
         <span class="text-sm font-semibold">蟹Bro</span>
         <span class="inline-flex items-center gap-1.5 text-[11px]" :class="store.wsStatus === 'online' ? 'text-emerald-300' : 'text-amber-300'">
@@ -56,11 +73,20 @@ async function submitToken() {
           {{ store.wsStatus === 'online' ? '实时同步' : '重连中' }}
         </span>
         <div class="flex-1"></div>
-        <button
-          class="rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-white/5"
-          :class="showAccounts ? 'bg-white/5 text-white' : ''"
-          @click="showAccounts = !showAccounts"
-        >音乐账号</button>
+        <button class="rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-white/5" title="修改点歌昵称" @click="renameUser">
+          {{ store.userId }}
+        </button>
+        <button class="rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-white/5" :class="showAccounts ? 'bg-white/5 text-white' : ''" @click="showAccounts = !showAccounts">音乐账号</button>
+        <button class="rounded-lg bg-emerald-400/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-400/25" @click="showShare = true">手机扫码</button>
+        <nav class="flex w-full gap-1 overflow-x-auto pt-0.5 lg:w-auto lg:pt-0">
+          <button
+            v-for="n in navs"
+            :key="n.id"
+            class="shrink-0 rounded-lg px-2.5 py-1 text-xs"
+            :class="view === n.id ? 'bg-white/10 text-white' : 'text-slate-400 hover:bg-white/5'"
+            @click="view = n.id"
+          >{{ n.label }}</button>
+        </nav>
       </div>
     </header>
 
@@ -68,11 +94,21 @@ async function submitToken() {
       <AccountBar />
     </div>
 
-    <main class="mx-auto grid w-full max-w-[1500px] flex-1 grid-cols-1 gap-4 p-4 lg:min-h-0 lg:grid-cols-[300px_minmax(0,1fr)_360px] lg:grid-rows-1">
-      <PlayerCard />
+    <main v-if="view === 'main'" class="mx-auto grid w-full max-w-[1500px] flex-1 grid-cols-1 gap-4 p-4 lg:min-h-0 lg:grid-cols-[300px_minmax(0,1fr)_360px] lg:grid-rows-1">
+      <div class="flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-hidden">
+        <PlayerCard />
+        <LyricsPanel />
+      </div>
       <SearchPanel />
       <QueuePanel />
     </main>
+    <main v-else class="mx-auto w-full max-w-[1500px] flex-1 overflow-y-auto p-4">
+      <LibraryPanel v-if="view === 'library'" />
+      <StatsPanel v-else-if="view === 'stats'" />
+      <AudioPanel v-else-if="view === 'audio'" />
+    </main>
+
+    <ShareModal v-if="showShare" @close="showShare = false" />
 
     <transition name="fade">
       <div

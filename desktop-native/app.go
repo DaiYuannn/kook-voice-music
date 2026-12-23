@@ -139,6 +139,19 @@ type App struct {
 	// 打开设置/引导前迷你条的位置（关闭后恢复）
 	compactBeforeOverlay RECT
 	hasCompactOverlayPos bool
+	// 歌词（按当前曲目抓取）
+	lyrics    []lyricLine
+	lyricsKey string
+	// 手机扫码分享页
+	shareOpen    bool
+	shareBusy    bool
+	shareErr     string
+	shareURL     string
+	shareExpires int64
+	// 音效设置（桌面端仅提供预设切换/响度开关）
+	audioPreset    string
+	audioNormalize bool
+	audioLoaded    bool
 }
 
 var gApp *App
@@ -217,6 +230,17 @@ func (a *App) applyState(s *State) {
 	if s.Current != nil && s.Current.CoverURL != nil && *s.Current.CoverURL != "" {
 		a.ensureCover(*s.Current.CoverURL)
 	}
+	lk := ""
+	if s.Current != nil && s.Current.SourceID != nil {
+		lk = s.Current.Source + ":" + *s.Current.SourceID
+	}
+	if lk != a.lyricsKey {
+		a.lyrics = nil
+		a.lyricsKey = lk
+		if lk != "" && a.cli != nil && s.Current != nil && s.Current.SourceID != nil {
+			a.cli.fetchLyrics(s.Current.Source, *s.Current.SourceID)
+		}
+	}
 	// Windows 原生集成（都自带空值守卫，失败静默）
 	a.updateSMTC()
 	a.updateTaskbarButtons()
@@ -278,6 +302,38 @@ func (a *App) positionMs() int64 {
 		pos = 0
 	}
 	return pos
+}
+
+// currentLyric 返回当前播放进度对应的歌词行；无歌词返回空串。
+func (a *App) currentLyric() string {
+	if len(a.lyrics) == 0 || a.st.Current == nil {
+		return ""
+	}
+	pos := a.positionMs()
+	txt := ""
+	for _, l := range a.lyrics {
+		if l.T <= pos {
+			txt = l.Text
+		} else {
+			break
+		}
+	}
+	return txt
+}
+
+// audioPresetList 与服务端 dsp::PRESETS 对应
+var audioPresetList = []struct{ id, name string }{
+	{"flat", "原声"}, {"pop", "流行"}, {"rock", "摇滚"}, {"vocal", "人声"},
+	{"bass", "重低音"}, {"live", "现场"}, {"electronic", "电子"},
+}
+
+func (a *App) audioPresetName() string {
+	for _, p := range audioPresetList {
+		if p.id == a.audioPreset {
+			return p.name
+		}
+	}
+	return "原声"
 }
 
 // ---------------- 最近播放（搜索结果缓存） ----------------
@@ -432,7 +488,12 @@ func (a *App) startClient(server, token string, initial *State) {
 	a.results = nil
 	a.resultsErr = ""
 	a.tab = "queue"
+	a.lyrics = nil
+	a.lyricsKey = ""
 	a.setEditContent("", "搜歌 / 歌手 / 粘贴 B 站链接")
+	if cl != nil {
+		cl.fetchAudio()
+	}
 	a.goSafe(cl.run)
 	a.invalidate()
 }
@@ -617,7 +678,21 @@ func (a *App) openWeb() {
 var pShellExecuteW = shell32.NewProc("ShellExecuteW")
 
 func (a *App) hasOverlay() bool {
-	return a.onboarding || a.settingsOpen
+	return a.onboarding || a.settingsOpen || a.shareOpen
+}
+
+func (a *App) openShare() {
+	if a.cli == nil {
+		return
+	}
+	if a.mode != "main" {
+		a.setMode("main")
+	}
+	a.shareOpen = true
+	a.shareBusy = true
+	a.shareErr = ""
+	a.invalidate()
+	a.cli.fetchInvite()
 }
 
 // 鼠标点击/动作分发
@@ -677,7 +752,54 @@ func (a *App) doAction(h Hit) {
 		}
 		idx := h.Arg
 		if idx >= 0 && idx < len(a.results) {
-			a.cli.queueAdd(a.results[idx], a.st.Revision)
+			a.cli.queueAddMode(a.results[idx], a.st.Revision, "append", "已点歌")
+		}
+	case strings.HasPrefix(h.Action, "result_next:"):
+		if a.cli == nil {
+			return
+		}
+		idx := h.Arg
+		if idx >= 0 && idx < len(a.results) {
+			a.cli.queueAddMode(a.results[idx], a.st.Revision, "next", "下一首播放")
+		}
+	case strings.HasPrefix(h.Action, "result_fav:"):
+		if a.cli == nil {
+			return
+		}
+		idx := h.Arg
+		if idx >= 0 && idx < len(a.results) {
+			a.cli.favorite(a.results[idx])
+		}
+	case strings.HasPrefix(h.Action, "queue_top:"):
+		if a.cli != nil && h.Arg >= 0 && h.Arg < len(a.st.Queue) {
+			a.cli.queueAction(a.st.Queue[h.Arg].ID, "top", a.st.Revision)
+		}
+	case h.Action == "share_open":
+		a.openShare()
+	case h.Action == "share_refresh":
+		if a.cli != nil {
+			a.shareBusy = true
+			a.shareErr = ""
+			a.invalidate()
+			a.cli.fetchInvite()
+		}
+	case h.Action == "share_close":
+		a.shareOpen = false
+		a.invalidate()
+	case h.Action == "settings_audio_cycle":
+		if a.cli != nil {
+			next := "flat"
+			for i, p := range audioPresetList {
+				if p.id == a.audioPreset {
+					next = audioPresetList[(i+1)%len(audioPresetList)].id
+					break
+				}
+			}
+			a.cli.putAudio(map[string]any{"eq_preset": next, "normalize": a.audioNormalize}, "音效预设已切换")
+		}
+	case h.Action == "settings_audio_norm":
+		if a.cli != nil {
+			a.cli.putAudio(map[string]any{"normalize": !a.audioNormalize, "eq_preset": a.audioPreset}, "响度归一化已切换")
 		}
 	case h.Action == "tab": // Arg: 0=search 1=queue
 		if h.Arg == 0 {
@@ -780,6 +902,11 @@ func (a *App) onEditEnter() {
 
 
 func (a *App) onEscape() {
+	if a.shareOpen {
+		a.shareOpen = false
+		a.invalidate()
+		return
+	}
 	if a.onboarding {
 		if a.onboardCancel {
 			a.onboarding = false

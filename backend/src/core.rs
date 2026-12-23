@@ -6,11 +6,18 @@ use crate::state::{
 };
 use crate::state::AppState;
 
+pub const MAX_QUEUE_LEN: usize = 500;
+
 fn spawn_history(st: &AppState, t: Track) {
     let db = st.db.clone();
-    // 独立 spawn：避免调用方（如音频任务）被 abort 时丢历史
+    let t1 = t.clone();
+    // 独立 spawn：避免调用方（如音频任务）被 abort 时丢历史/统计
     tokio::spawn(async move {
-        record_history(&db, &t).await;
+        crate::stats::record_start(&db, &t1).await;
+    });
+    let db2 = st.db.clone();
+    tokio::spawn(async move {
+        record_history(&db2, &t).await;
     });
 }
 
@@ -29,6 +36,7 @@ pub fn track_from_resolved(m: &ResolvedMedia, by: &str) -> Track {
         requested_by: by.to_string(),
         broadcast_allowed: m.broadcast_allowed,
         created_at: now_ms(),
+        count: 1,
     }
 }
 
@@ -47,35 +55,204 @@ pub fn track_from_search(it: &crate::resolver::SearchItem, by: &str) -> Track {
         requested_by: by.to_string(),
         broadcast_allowed: true,
         created_at: now_ms(),
+        count: 1,
     }
 }
 
-pub async fn add_track(st: &AppState, t: Track) -> Snapshot {
-    st.update(|s| s.queue.push(t)).await
+/// 曲目身份键：source + source_id；无 source_id 时按 标题+歌手+来源
+pub fn track_key(t: &Track) -> String {
+    match t.source_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(id) => format!("{}:{}", t.source, id),
+        None => format!("{}:t:{}:{}", t.source, t.title, t.artist.clone().unwrap_or_default()),
+    }
+}
+
+fn merge_append(queue: &mut Vec<Track>, mut track: Track) {
+    track.count = track.count.max(1);
+    if let Some(existing) = queue.iter_mut().find(|x| track_key(x) == track_key(&track)) {
+        existing.count = existing.count.saturating_add(1).min(99);
+        return;
+    }
+    if queue.len() < MAX_QUEUE_LEN {
+        queue.push(track);
+    }
+}
+
+fn merge_front(queue: &mut Vec<Track>, mut track: Track, boost: bool) {
+    track.count = track.count.max(1);
+    if let Some(pos) = queue.iter().position(|x| track_key(x) == track_key(&track)) {
+        let mut existing = queue.remove(pos);
+        if boost {
+            existing.count = existing.count.saturating_add(1).min(99);
+        }
+        queue.insert(0, existing);
+        return;
+    }
+    if queue.len() < MAX_QUEUE_LEN {
+        queue.insert(0, track);
+    }
+}
+
+/// 从队首取一首成为当前曲：count>1 时剩余次数放回队尾（避免连续重复）。
+fn take_next(queue: &mut Vec<Track>) -> Option<Track> {
+    if queue.is_empty() {
+        return None;
+    }
+    let mut t = queue.remove(0);
+    if t.count > 1 {
+        let mut extra = t.clone();
+        extra.count = t.count - 1;
+        if queue.len() < MAX_QUEUE_LEN {
+            queue.push(extra);
+        }
+    }
+    t.count = 1;
+    Some(t)
+}
+
+fn start_current(s: &mut Snapshot, t: Track, now: i64) {
+    let mut t = t;
+    t.count = 1;
+    s.current = Some(CurrentTrack { track: t, started_at_ms: now });
+    s.position_ms = 0;
+    s.paused = false;
+    s.started_at_ms = Some(now);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueMode {
+    Append,
+    Next,
+    Now,
+}
+
+impl QueueMode {
+    pub fn parse(s: Option<&str>) -> Self {
+        match s.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+            "next" | "play_next" => QueueMode::Next,
+            "now" | "play_now" => QueueMode::Now,
+            _ => QueueMode::Append,
+        }
+    }
+}
+
+pub async fn add_track(st: &AppState, track: Track) -> Snapshot {
+    st.update(|s| merge_append(&mut s.queue, track.clone())).await
 }
 
 /// Enqueue and start an idle room in one transaction. Never resume a paused song.
 pub async fn enqueue(st: &AppState, track: Track) -> Snapshot {
-    let mut started = None;
-    let snap = st.update(|s| {
-        s.queue.push(track);
-        if s.current.is_none() {
-            let t = s.queue.remove(0);
+    enqueue_mode(st, track, QueueMode::Append, true).await
+}
+
+pub async fn enqueue_mode(st: &AppState, track: Track, mode: QueueMode, autoplay: bool) -> Snapshot {
+    let mut started: Option<Track> = None;
+    let started_now = track.clone();
+    let snap = st
+        .update(|s| {
             let now = now_ms();
-            started = Some(t.clone());
-            s.current = Some(CurrentTrack { track:t, started_at_ms:now });
-            s.position_ms=0;
-            s.paused=false;
-            s.started_at_ms=Some(now);
-        }
-    }).await;
-    if let Some(t) = started { spawn_history(st,t); }
+            match mode {
+                QueueMode::Now => {
+                    if let Some(cur) = s.current.take() {
+                        let mut old = cur.track;
+                        old.count = 1;
+                        merge_append(&mut s.queue, old);
+                    }
+                    started = Some(started_now.clone());
+                    start_current(s, started_now.clone(), now);
+                }
+                QueueMode::Next => {
+                    let mut t = started_now.clone();
+                    t.count = 1;
+                    merge_front(&mut s.queue, t, true);
+                    if autoplay && s.current.is_none() {
+                        if let Some(next) = take_next(&mut s.queue) {
+                            started = Some(next.clone());
+                            start_current(s, next, now);
+                        }
+                    }
+                }
+                QueueMode::Append => {
+                    let mut t = started_now.clone();
+                    t.count = 1;
+                    merge_append(&mut s.queue, t);
+                    if autoplay && s.current.is_none() {
+                        if let Some(next) = take_next(&mut s.queue) {
+                            started = Some(next.clone());
+                            start_current(s, next, now);
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+    if let Some(t) = started {
+        spawn_history(st, t);
+    }
+    snap
+}
+
+pub async fn enqueue_many(st: &AppState, tracks: Vec<Track>, mode: QueueMode, autoplay: bool) -> Snapshot {
+    if tracks.is_empty() {
+        let g = st.snap.lock().await;
+        return st.snapshot_of(&g);
+    }
+    let mut started: Option<Track> = None;
+    let snap = st
+        .update(|s| {
+            let now = now_ms();
+            match mode {
+                QueueMode::Next => {
+                    let mut front: Vec<Track> = Vec::new();
+                    for t in &tracks {
+                        let mut t = t.clone();
+                        t.count = 1;
+                        merge_append(&mut front, t);
+                        if front.len() >= MAX_QUEUE_LEN {
+                            break;
+                        }
+                    }
+                    let mut rest: Vec<Track> = Vec::new();
+                    for mut old in s.queue.drain(..) {
+                        if let Some(existing) = front.iter_mut().find(|x| track_key(x) == track_key(&old)) {
+                            existing.count = existing.count.saturating_add(old.count.max(1)).min(99);
+                        } else {
+                            old.count = old.count.max(1);
+                            rest.push(old);
+                        }
+                    }
+                    front.extend(rest);
+                    front.truncate(MAX_QUEUE_LEN);
+                    s.queue = front;
+                }
+                QueueMode::Append | QueueMode::Now => {
+                    for t in &tracks {
+                        let mut t = t.clone();
+                        t.count = 1;
+                        merge_append(&mut s.queue, t);
+                        if s.queue.len() >= MAX_QUEUE_LEN {
+                            break;
+                        }
+                    }
+                }
+            }
+            if autoplay && s.current.is_none() {
+                if let Some(next) = take_next(&mut s.queue) {
+                    started = Some(next.clone());
+                    start_current(s, next, now);
+                }
+            }
+        })
+        .await;
+    if let Some(t) = started {
+        spawn_history(st, t);
+    }
     snap
 }
 
 pub async fn reorder_at(st: &AppState, ids: &[String], rev: Option<u64>) -> Option<Snapshot> {
     let ids = ids.to_vec();
-    st.update_if(|s| rev.is_none_or(|r|r==s.revision), move |s| {
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), move |s| {
         let mut map: std::collections::HashMap<String, Track> =
             s.queue.drain(..).map(|t| (t.id.clone(), t)).collect();
         let mut newq = Vec::with_capacity(map.len());
@@ -88,6 +265,32 @@ pub async fn reorder_at(st: &AppState, ids: &[String], rev: Option<u64>) -> Opti
             newq.push(t);
         }
         s.queue = newq;
+    })
+    .await
+}
+
+/// 把指定队列项移到队首（置顶）。
+pub async fn queue_top_at(st: &AppState, id: &str, rev: Option<u64>) -> Option<Snapshot> {
+    let id = id.to_string();
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), move |s| {
+        if let Some(pos) = s.queue.iter().position(|t| t.id == id) {
+            let t = s.queue.remove(pos);
+            s.queue.insert(0, t);
+        }
+    })
+    .await
+}
+
+/// 上移/下移队列项（delta = -1 / +1）。
+pub async fn queue_move_at(st: &AppState, id: &str, delta: i32, rev: Option<u64>) -> Option<Snapshot> {
+    let id = id.to_string();
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), move |s| {
+        if let Some(pos) = s.queue.iter().position(|t| t.id == id) {
+            let target = (pos as i32 + delta).clamp(0, s.queue.len().saturating_sub(1) as i32) as usize;
+            if target != pos {
+                s.queue.swap(pos, target);
+            }
+        }
     })
     .await
 }
@@ -108,16 +311,12 @@ pub async fn play(st: &AppState) -> Snapshot {
 pub async fn play_at(st: &AppState, rev: Option<u64>) -> Option<Snapshot> {
     let mut started: Option<Track> = None;
     let snap = st
-        .update_if(|s| rev.is_none_or(|r|r==s.revision), |s| {
+        .update_if(|s| rev.is_none_or(|r| r == s.revision), |s| {
             let now = now_ms();
             if s.current.is_none() {
-                if !s.queue.is_empty() {
-                    let t = s.queue.remove(0);
+                if let Some(t) = take_next(&mut s.queue) {
                     started = Some(t.clone());
-                    s.current = Some(CurrentTrack { track: t, started_at_ms: now });
-                    s.position_ms = 0;
-                    s.paused = false;
-                    s.started_at_ms = Some(now);
+                    start_current(s, t, now);
                 }
             } else if s.paused {
                 s.paused = false;
@@ -138,7 +337,7 @@ pub async fn pause(st: &AppState) -> Snapshot {
 }
 
 pub async fn pause_at(st: &AppState, rev: Option<u64>) -> Option<Snapshot> {
-    st.update_if(|s| rev.is_none_or(|r|r==s.revision), |s| {
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), |s| {
         if s.current.is_some() && !s.paused {
             let pos = s.current_position_ms();
             s.position_ms = pos;
@@ -161,20 +360,13 @@ pub async fn skip_when(st: &AppState, allow: impl FnOnce(&Snapshot) -> bool) -> 
             if let Some(cur) = s.current.clone() {
                 if s.repeat_mode == RepeatMode::One {
                     started = Some(cur.track.clone());
-                    s.current = Some(CurrentTrack { track: cur.track, started_at_ms: now });
-                    s.position_ms = 0;
-                    s.paused = false;
-                    s.started_at_ms = Some(now);
+                    start_current(s, cur.track, now);
                     return;
                 }
             }
-            if !s.queue.is_empty() {
-                let next = s.queue.remove(0);
+            if let Some(next) = take_next(&mut s.queue) {
                 started = Some(next.clone());
-                s.current = Some(CurrentTrack { track: next, started_at_ms: now });
-                s.position_ms = 0;
-                s.paused = false;
-                s.started_at_ms = Some(now);
+                start_current(s, next, now);
             } else {
                 s.current = None;
                 s.paused = true;
@@ -183,7 +375,6 @@ pub async fn skip_when(st: &AppState, allow: impl FnOnce(&Snapshot) -> bool) -> 
             }
         })
         .await?;
-    // 历史只在「新曲目开始」时记一次（避免播完/切歌各记一次导致重复）
     if let Some(t) = started {
         spawn_history(st, t);
     }
@@ -196,15 +387,16 @@ pub async fn skip_if_current(st: &AppState, expected_id: &str) -> Option<Snapsho
 }
 
 /// 结束当前播放：把正在播放的曲目放回队列首位（保留列表，下次直接从这首开始），清空 current。
-/// 历史在开始时已记录，不再重复写。
 pub async fn stop(st: &AppState) -> Snapshot {
     stop_at(st, None).await.expect("unconditional update")
 }
 
 pub async fn stop_at(st: &AppState, rev: Option<u64>) -> Option<Snapshot> {
-    st.update_if(|s| rev.is_none_or(|r|r==s.revision), |s| {
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), |s| {
         if let Some(cur) = s.current.take() {
-            s.queue.insert(0, cur.track);
+            let mut t = cur.track;
+            t.count = 1;
+            s.queue.insert(0, t);
         }
         s.paused = true;
         s.position_ms = 0;
@@ -213,11 +405,10 @@ pub async fn stop_at(st: &AppState, rev: Option<u64>) -> Option<Snapshot> {
     .await
 }
 
-/// 调整播放进度：更新当前曲目实例的 started_at（触发音频引擎从新位置重启解码），
-/// 保持暂停状态不变；若音乐时长已知会 clamp 到 [0, duration-200ms]。
+/// 调整播放进度
 pub async fn seek_at(st: &AppState, pos_ms: i64, rev: Option<u64>) -> Option<Snapshot> {
     let pos = pos_ms.max(0);
-    st.update_if(|s| rev.is_none_or(|r|r==s.revision), |s| {
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), |s| {
         let Some(cur) = s.current.as_mut() else { return; };
         let now = now_ms();
         let dur = cur.track.duration_ms.unwrap_or(0);
@@ -235,7 +426,7 @@ pub async fn set_volume(st: &AppState, v: i64) -> Snapshot {
 
 pub async fn set_volume_at(st: &AppState, v: i64, rev: Option<u64>) -> Option<Snapshot> {
     let v = v.clamp(0, 100) as u8;
-    st.update_if(|s| rev.is_none_or(|r|r==s.revision), |s| s.volume = v).await
+    st.update_if(|s| rev.is_none_or(|r| r == s.revision), |s| s.volume = v).await
 }
 
 pub async fn set_mode(st: &AppState, repeat: Option<RepeatMode>, shuffle: Option<bool>) -> Snapshot {

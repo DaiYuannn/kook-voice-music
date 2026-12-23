@@ -271,6 +271,8 @@ func (a *App) paintWindow(hdc uintptr, dirty RECT) {
 		a.paintDock(mdc, w, h)
 	} else if a.mode == "compact" {
 		a.paintCompact(mdc, w, h)
+	} else if a.shareOpen {
+		a.paintShare(mdc, w, h)
 	} else if a.onboarding {
 		a.paintOnboarding(mdc, w, h)
 	} else if a.settingsOpen {
@@ -306,6 +308,9 @@ func (a *App) paintMain(hdc uintptr, w, h int32) {
 	setBtnW := a.S(54)
 	gearBtn := RECT{w - p - setBtnW, topY, w - p, topY + topH}
 	miniBtn := RECT{gearBtn.Left - a.S(6) - setBtnW, topY, gearBtn.Left - a.S(6), topY + topH}
+	shareW := a.S(44)
+	shareBtn := RECT{miniBtn.Left - a.S(6) - shareW, topY, miniBtn.Left - a.S(6), topY + topH}
+	a.button(hdc, shareBtn, "扫码", "share_open", 0, "ghost")
 	a.button(hdc, miniBtn, "迷你", "mini", 0, "ghost")
 	a.button(hdc, gearBtn, "设置", "settings", 0, "ghost")
 
@@ -334,6 +339,9 @@ func (a *App) paintMain(hdc uintptr, w, h int32) {
 		}
 		if a.st.Revision > 0 && a.wsStatus == "online" {
 			sub += " · " + map[bool]string{true: "已暂停", false: "播放中"}[a.st.Paused]
+		}
+		if lyr := a.currentLyric(); lyr != "" {
+			sub = "♪ " + lyr
 		}
 	}
 	a.text(hdc, title, RECT{right.Left, card.Top + a.S(14), right.Right, card.Top + a.S(40)}, "title", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
@@ -508,10 +516,14 @@ func (a *App) paintList(hdc uintptr, lr RECT) {
 		} else {
 			a.drawCover(hdc, tr, "", 8)
 		}
-		btnW := a.S(64)
+		btnW := a.S(52)
 		btnR := RECT{row.Right - a.S(8) - btnW, row.Top + (row.Bottom-row.Top-a.S(30))/2, row.Right - a.S(8), row.Top + (row.Bottom-row.Top-a.S(30))/2 + a.S(30)}
+		nextW := a.S(44)
+		nextR := RECT{btnR.Left - a.S(4) - nextW, btnR.Top, btnR.Left - a.S(4), btnR.Bottom}
+		favW := a.S(32)
+		favR := RECT{nextR.Left - a.S(4) - favW, btnR.Top, nextR.Left - a.S(4), btnR.Bottom}
 		tx := tr.Right + a.S(10)
-		tArea := RECT{tx, row.Top + a.S(7), btnR.Left - a.S(8), row.Bottom - a.S(6)}
+		tArea := RECT{tx, row.Top + a.S(7), favR.Left - a.S(6), row.Bottom - a.S(6)}
 		a.text(hdc, it.Title, RECT{tArea.Left, tArea.Top, tArea.Right, tArea.Top + a.S(20)}, "bold", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
 		line2 := sourceLabel(it.Source)
 		if it.VIP {
@@ -524,9 +536,11 @@ func (a *App) paintList(hdc uintptr, lr RECT) {
 			line2 += " · " + fmtTime(*it.DurationMs)
 		}
 		a.text(hdc, line2, RECT{tArea.Left, tArea.Top + a.S(22), tArea.Right, tArea.Top + a.S(40)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+		a.button(hdc, favR, "藏", fmt.Sprintf("result_fav:%d", i), i, "ghost")
 		if it.VIP {
 			a.buttonDisabled(hdc, btnR, "需会员")
 		} else {
+			a.button(hdc, nextR, "下首", fmt.Sprintf("result_next:%d", i), i, "ghost")
 			a.button(hdc, btnR, "点歌", fmt.Sprintf("result_add:%d", i), i, "primary")
 		}
 	}
@@ -592,10 +606,16 @@ func (a *App) paintQueueList(hdc uintptr, lr RECT) {
 		}
 		a.round(hdc, row, 10, rowBg)
 		a.text(hdc, fmt.Sprintf("%02d", i+1), RECT{row.Left + a.S(8), row.Top, row.Left + a.S(36), row.Bottom}, "small", cFaint, dtSingleLine|dtVCenter|dtCenter)
-		btnW := a.S(50)
+		btnW := a.S(46)
 		btnR := RECT{row.Right - a.S(8) - btnW, row.Top + (row.Bottom-row.Top-a.S(28))/2, row.Right - a.S(8), row.Top + (row.Bottom-row.Top-a.S(28))/2 + a.S(28)}
+		topW := a.S(38)
+		topR := RECT{btnR.Left - a.S(4) - topW, btnR.Top, btnR.Left - a.S(4), btnR.Bottom}
 		tx := row.Left + a.S(40)
-		a.text(hdc, it.Title, RECT{tx, row.Top + a.S(7), btnR.Left - a.S(8), row.Top + a.S(27)}, "bold", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+		titleTxt := it.Title
+		if it.Count > 1 {
+			titleTxt = fmt.Sprintf("%s  ×%d", it.Title, it.Count)
+		}
+		a.text(hdc, titleTxt, RECT{tx, row.Top + a.S(7), topR.Left - a.S(8), row.Top + a.S(27)}, "bold", cText, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
 		line2 := sourceLabel(it.Source)
 		if it.Artist != nil && *it.Artist != "" {
 			line2 += " · " + *it.Artist
@@ -606,7 +626,8 @@ func (a *App) paintQueueList(hdc uintptr, lr RECT) {
 		if it.RequestedBy != "" {
 			line2 += " · " + it.RequestedBy
 		}
-		a.text(hdc, line2, RECT{tx, row.Top + a.S(28), btnR.Left - a.S(8), row.Top + a.S(46)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+		a.text(hdc, line2, RECT{tx, row.Top + a.S(28), topR.Left - a.S(8), row.Top + a.S(46)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+		a.button(hdc, topR, "顶", fmt.Sprintf("queue_top:%d", i), i, "ghost")
 		a.button(hdc, btnR, "移除", fmt.Sprintf("queue_remove:%d", i), i, "ghost")
 	}
 	pSelectClipRgn.Call(hdc, 0)
@@ -745,6 +766,10 @@ func (a *App) paintCompact(hdc uintptr, w, h int32) {
 		line2 = a.toastText
 	} else if time.Now().Before(a.volFlashUntil) {
 		line2 = fmt.Sprintf("音量 %d%%", a.volFlash)
+	} else if cur != nil {
+		if lyr := a.currentLyric(); lyr != "" {
+			line2 = "♪ " + lyr
+		}
 	}
 	tx := coverR.Right + a.S(8)
 	textRight := nextR.Left - a.S(6)
@@ -769,6 +794,46 @@ func (a *App) paintCompact(hdc uintptr, w, h int32) {
 	a.bar(hdc, barR, pct, a.dragKind == "seek")
 	a.seekRect = RECT{barR.Left, h - a.S(12), barR.Right, h}
 	a.progressRect = RECT{barR.Left, h - a.S(8), barR.Right, h}
+	a.syncEdit(RECT{}, false, "", a.editMode)
+}
+
+func (a *App) paintShare(hdc uintptr, w, h int32) {
+	p := a.S(28)
+	y := a.S(26)
+	a.text(hdc, "手机扫码遥控", RECT{p, y, w - p, y + a.S(34)}, "title", cText, dtSingleLine|dtVCenter|dtLeft)
+	a.text(hdc, "微信扫一扫或手机相机扫码打开点歌台", RECT{p, y + a.S(38), w - p, y + a.S(60)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft)
+	qr := a.S(280)
+	qrR := RECT{w/2 - qr/2, y + a.S(78), w/2 + qr/2, y + a.S(78) + qr}
+	if a.shareBusy {
+		a.round(hdc, qrR, 14, cPanel2)
+		a.text(hdc, "二维码生成中…", qrR, "text", cDim, dtSingleLine|dtVCenter|dtCenter)
+	} else if a.shareErr != "" {
+		a.round(hdc, qrR, 14, cPanel2)
+		a.text(hdc, a.shareErr, qrR, "text", cDanger, dtSingleLine|dtVCenter|dtCenter)
+	} else if a.shareURL != "" {
+		a.round(hdc, qrR, 14, 0xFFFFFFFF)
+		inner := RECT{qrR.Left + a.S(10), qrR.Top + a.S(10), qrR.Right - a.S(10), qrR.Bottom - a.S(10)}
+		a.drawCover(hdc, inner, "share://qr", 8)
+	} else {
+		a.round(hdc, qrR, 14, cPanel2)
+		a.text(hdc, "点下方刷新生成二维码", qrR, "small", cDim, dtSingleLine|dtVCenter|dtCenter)
+	}
+	urlY := y + a.S(78) + qr + a.S(12)
+	a.round(hdc, RECT{p, urlY, w - p, urlY + a.S(38)}, 10, cPanel2)
+	a.text(hdc, dashIfEmpty(a.shareURL), RECT{p + a.S(10), urlY, w - p - a.S(10), urlY + a.S(38)}, "small", cAccent, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	expTxt := "有效期 24 小时；微信若拦截请点右上角在浏览器打开"
+	if a.shareExpires > 0 {
+		t := time.UnixMilli(a.shareExpires)
+		expTxt = "有效期至 " + t.Format("01-02 15:04") + " · 微信被拦截时请用浏览器打开"
+	}
+	a.text(hdc, expTxt, RECT{p, urlY + a.S(46), w - p, urlY + a.S(68)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	btnY := h - a.S(72)
+	half := (w - p*2 - a.S(10)) / 2
+	refreshR := RECT{p, btnY, p + half, btnY + a.S(42)}
+	closeR := RECT{refreshR.Right + a.S(10), btnY, w - p, btnY + a.S(42)}
+	a.button(hdc, refreshR, "刷新二维码", "share_refresh", 0, "border")
+	a.button(hdc, closeR, "关闭", "share_close", 0, "ghost")
+	a.text(hdc, "Esc 也可关闭 · 二维码约 1 分钟内有效生成后可随时刷新", RECT{p, btnY - a.S(24), w - p, btnY - a.S(4)}, "small", cFaint, dtSingleLine|dtVCenter|dtLeft)
 	a.syncEdit(RECT{}, false, "", a.editMode)
 }
 
@@ -904,6 +969,26 @@ func (a *App) paintSettings(hdc uintptr, w, h int32) {
 	a.text(hdc, "扫码 / Cookie 在网页端管理", RECT{rowR.Left + a.S(12), rowR.Top + a.S(26), rowR.Right - a.S(98), rowR.Bottom - a.S(4)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft)
 	bR = RECT{rowR.Right - a.S(88), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
 	a.button(hdc, bR, "网页版", "settings_web", 0, "border")
+
+	// 音效（桌面精简：预设循环 + 响度开关）
+	rowY += rowH
+	rowR = RECT{p, rowY, w - p, rowY + rowH - a.S(8)}
+	a.round(hdc, rowR, 10, cPanel)
+	a.text(hdc, "音效预设", RECT{rowR.Left + a.S(12), rowR.Top + a.S(6), rowR.Right - a.S(98), rowR.Top + a.S(26)}, "text", cText, dtSingleLine|dtVCenter|dtLeft)
+	a.text(hdc, "均衡器 / 低音增强（完整设置请用网页端）", RECT{rowR.Left + a.S(12), rowR.Top + a.S(26), rowR.Right - a.S(98), rowR.Bottom - a.S(4)}, "small", cDim, dtSingleLine|dtVCenter|dtLeft|dtEndEllipsis)
+	bR = RECT{rowR.Right - a.S(88), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
+	a.button(hdc, bR, a.audioPresetName(), "settings_audio_cycle", 0, "border")
+
+	rowY += rowH
+	rowR = RECT{p, rowY, w - p, rowY + rowH - a.S(8)}
+	a.round(hdc, rowR, 10, cPanel)
+	a.text(hdc, "响度归一化", RECT{rowR.Left + a.S(12), rowR.Top, rowR.Right - a.S(78), rowR.Bottom}, "text", cText, dtSingleLine|dtVCenter|dtLeft)
+	lab = "已关闭"
+	if a.audioNormalize {
+		lab = "已开启"
+	}
+	bR = RECT{rowR.Right - a.S(78), rowR.Top + a.S(13), rowR.Right - a.S(8), rowR.Bottom - a.S(13)}
+	a.button(hdc, bR, lab, "settings_audio_norm", 0, "border")
 
 	// 底部
 	closeR := RECT{p, h - a.S(56), w - p, h - a.S(16)}

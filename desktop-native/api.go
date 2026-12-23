@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -33,6 +35,7 @@ type Track struct {
 	CoverURL    *string `json:"cover_url"`
 	DurationMs  *int64  `json:"duration_ms"`
 	RequestedBy string  `json:"requested_by"`
+	Count       int     `json:"count"`
 }
 
 type CurrentTrack struct {
@@ -274,7 +277,11 @@ func (c *Client) queueDelete(id string, rev uint64) {
 }
 
 func (c *Client) queueAdd(ri ResultItem, rev uint64) {
-	body := map[string]any{"autoplay": true}
+	c.queueAddMode(ri, rev, "append", "已点歌")
+}
+
+func (c *Client) queueAddMode(ri ResultItem, rev uint64, mode, okMsg string) {
+	body := map[string]any{"autoplay": true, "mode": mode, "requested_by": "桌面端"}
 	if ri.Token != "" {
 		body["token"] = ri.Token
 	} else {
@@ -294,7 +301,185 @@ func (c *Client) queueAdd(ri ResultItem, rev uint64) {
 			body["duration_ms"] = *ri.DurationMs
 		}
 	}
-	c.action("POST", "/queue", body, rev, "已点歌")
+	c.action("POST", "/queue", body, rev, okMsg)
+}
+
+func (c *Client) queueAction(id, action string, rev uint64) {
+	c.action("PATCH", "/queue/"+url.PathEscape(id), map[string]any{"action": action}, rev, "")
+}
+
+func (c *Client) favorite(ri ResultItem) {
+	if ri.SourceID == "" {
+		c.post(func() { c.app.toast("该曲目缺少来源 id，无法收藏") })
+		return
+	}
+	body := map[string]any{
+		"source": ri.Source, "source_id": ri.SourceID, "title": ri.Title,
+		"requested_by": "桌面端",
+	}
+	if ri.Artist != nil {
+		body["artist"] = *ri.Artist
+	}
+	if ri.Album != nil {
+		body["album"] = *ri.Album
+	}
+	if ri.CoverURL != nil {
+		body["cover_url"] = *ri.CoverURL
+	}
+	if ri.DurationMs != nil {
+		body["duration_ms"] = *ri.DurationMs
+	}
+	c.app.goSafe(func() {
+		code, data, err := c.do("POST", "/favorites", body, 0)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if code != 200 {
+			c.fail(c.errFrom(code, data))
+			return
+		}
+		c.post(func() { c.app.toast("已收藏") })
+	})
+}
+
+type lyricLine struct {
+	T    int64  `json:"t"`
+	Text string `json:"text"`
+	Tr   string `json:"tr"`
+}
+
+type lyricResp struct {
+	Supported bool        `json:"supported"`
+	Plain     bool        `json:"plain"`
+	Lines     []lyricLine `json:"lines"`
+	Text      string      `json:"text"`
+	Message   string      `json:"message"`
+}
+
+func (c *Client) fetchLyrics(source, sourceID string) {
+	if sourceID == "" || (source != "netease" && source != "qq_music") {
+		return
+	}
+	key := source + ":" + sourceID
+	c.app.goSafe(func() {
+		code, data, err := c.do("GET", "/lyrics?source="+url.QueryEscape(source)+"&source_id="+url.QueryEscape(sourceID), nil, 0)
+		if err != nil || code != 200 {
+			return
+		}
+		var r lyricResp
+		if json.Unmarshal(data, &r) != nil {
+			return
+		}
+		c.post(func() {
+			if r.Supported && len(r.Lines) > 0 {
+				c.app.lyrics = r.Lines
+				c.app.lyricsKey = key
+			} else if c.app.lyricsKey == key {
+				c.app.lyrics = nil
+			}
+			c.app.invalidate()
+		})
+	})
+}
+
+type inviteResp struct {
+	URL          string `json:"url"`
+	QRPNGBase64  string `json:"qr_png_base64"`
+	ExpiresAt    int64  `json:"expires_at"`
+	AuthRequired bool   `json:"auth_required"`
+}
+
+func (c *Client) fetchInvite() {
+	c.app.goSafe(func() {
+		code, data, err := c.do("POST", "/invite", map[string]any{"ttl_hours": 24}, 0)
+		if err != nil {
+			c.fail(err)
+			c.post(func() { c.app.shareBusy = false; c.app.invalidate() })
+			return
+		}
+		if code != 200 {
+			c.post(func() { c.app.shareBusy = false; c.app.shareErr = "生成失败"; c.app.invalidate() })
+			return
+		}
+		var r inviteResp
+		if json.Unmarshal(data, &r) != nil {
+			c.post(func() { c.app.shareBusy = false; c.app.invalidate() })
+			return
+		}
+		raw, derr := base64.StdEncoding.DecodeString(r.QRPNGBase64)
+		var art *coverArt
+		var img image.Image
+		if derr == nil {
+			if m, _, e := image.Decode(bytes.NewReader(raw)); e == nil {
+				img = m
+				art = toBGRA(img)
+			}
+		}
+		c.post(func() {
+			c.app.shareBusy = false
+			c.app.shareURL = r.URL
+			c.app.shareExpires = r.ExpiresAt
+			c.app.shareErr = ""
+			if art != nil {
+				c.app.coverCache["share://qr"] = art
+			}
+			c.app.invalidate()
+		})
+	})
+}
+
+type audioResp struct {
+	Settings struct {
+		Normalize  bool      `json:"normalize"`
+		TargetLufs float64   `json:"target_lufs"`
+		EqPreset   string    `json:"eq_preset"`
+		EqGains    []float64 `json:"eq_gains"`
+		BassBoost  float64   `json:"bass_boost"`
+	} `json:"settings"`
+}
+
+func (c *Client) fetchAudio() {
+	c.app.goSafe(func() {
+		code, data, err := c.do("GET", "/player/audio", nil, 0)
+		if err != nil || code != 200 {
+			return
+		}
+		var r audioResp
+		if json.Unmarshal(data, &r) != nil {
+			return
+		}
+		c.post(func() {
+			c.app.audioPreset = r.Settings.EqPreset
+			c.app.audioNormalize = r.Settings.Normalize
+			c.app.audioLoaded = true
+		})
+	})
+}
+
+func (c *Client) putAudio(body map[string]any, okMsg string) {
+	c.app.goSafe(func() {
+		code, data, err := c.do("PUT", "/player/audio", body, 0)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if code != 200 {
+			c.fail(c.errFrom(code, data))
+			return
+		}
+		var r audioResp
+		if json.Unmarshal(data, &r) == nil {
+			c.post(func() {
+				c.app.audioPreset = r.Settings.EqPreset
+				c.app.audioNormalize = r.Settings.Normalize
+				if okMsg != "" {
+					c.app.toast(okMsg)
+				}
+				c.app.invalidate()
+			})
+		}
+	})
 }
 
 func (c *Client) search(q string) {

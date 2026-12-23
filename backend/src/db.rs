@@ -21,7 +21,11 @@ pub async fn init(cfg: &Config) -> anyhow::Result<SqlitePool> {
     sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
         .execute(&pool)
         .await?;
+    sqlx::raw_sql(include_str!("../migrations/0002_plus.sql"))
+        .execute(&pool)
+        .await?;
     ensure_history_columns(&pool).await?;
+    ensure_queue_columns(&pool).await?;
     dedupe_history(&pool).await;
     Ok(pool)
 }
@@ -70,6 +74,21 @@ async fn ensure_history_columns(pool: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 旧库升级：queue_items.count
+async fn ensure_queue_columns(pool: &SqlitePool) -> anyhow::Result<()> {
+    let rows = sqlx::query("SELECT name FROM pragma_table_info('queue_items')")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let has = rows.iter().any(|r| r.get::<String, _>("name") == "count");
+    if !has {
+        sqlx::query("ALTER TABLE queue_items ADD COLUMN count INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn load_snapshot(pool: &SqlitePool) -> anyhow::Result<Snapshot> {
     let mut snap = Snapshot::default();
     if let Ok(row) = sqlx::query(
@@ -91,7 +110,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> anyhow::Result<Snapshot> {
     }
 
     let rows = sqlx::query(
-        "SELECT id, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at FROM queue_items ORDER BY position ASC",
+        "SELECT id, source, source_id, title, artist, album, cover_url, duration_ms, local_path, stream_url, requested_by, broadcast_allowed, created_at, count FROM queue_items ORDER BY position ASC",
     )
     .fetch_all(pool)
     .await?;
@@ -121,5 +140,6 @@ pub fn row_to_track(row: &SqliteRow) -> Track {
         requested_by: row.get("requested_by"),
         broadcast_allowed: row.try_get::<i64, _>("broadcast_allowed").unwrap_or(1) != 0,
         created_at: row.try_get("created_at").unwrap_or(0),
+        count: row.try_get::<i64, _>("count").unwrap_or(1).max(1) as u32,
     }
 }
