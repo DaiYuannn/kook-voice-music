@@ -291,6 +291,27 @@ async fn playback_task(st: AppState, cur: CurrentTrack, start_ms: i64) {
                 return;
             }
         }
+    } else if cur.track.source == "huawei" {
+        // 华为音乐导入曲目：按歌名+歌手匹配网易云/QQ音乐可播放音源
+        let m = crate::resolver::match_song(&st.cfg, &cur.track.title, cur.track.artist.as_deref()).await;
+        let Some(m) = m else {
+            tracing::error!(title = %cur.track.title, artist = ?cur.track.artist, "华为音乐曲目未匹配到可播放音源，跳过");
+            let msg = format!("「{}」未在网易云/QQ音乐找到可播放版本", cur.track.title);
+            st.update(|sn| sn.notice = Some(msg)).await;
+            let _ = core::skip_if_current(&st, &cur.track.id).await;
+            return;
+        };
+        tracing::info!(title = %cur.track.title, matched_source = %m.source, matched_id = %m.source_id, "huawei track matched");
+        match crate::cache::ensure_media(&st, &m.source, &m.source_id).await {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::error!(error = %e, title = %cur.track.title, "华为音乐匹配音源获取失败，跳过");
+                let msg = format!("「{}」无法播放：{}", cur.track.title, e);
+                st.update(|sn| sn.notice = Some(msg)).await;
+                let _ = core::skip_if_current(&st, &cur.track.id).await;
+                return;
+            }
+        }
     } else if let Some(u) = cur.track.stream_url.clone() {
         u
     } else {

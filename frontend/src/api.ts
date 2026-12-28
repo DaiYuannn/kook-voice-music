@@ -131,6 +131,10 @@ export const api = {
     req<FavoriteItem>('POST', '/api/v1/favorites', { ...item, requested_by }),
   favoriteDelete: (id: number) => req<{ ok: boolean }>('DELETE', `/api/v1/favorites/${id}`),
   playlists: () => req<{ items: Playlist[] }>('GET', '/api/v1/playlists'),
+  importPlaylist: (platform: 'netease' | 'qq_music' | 'huawei', url: string, requested_by?: string) =>
+    req<{ id: string; name: string; platform: string; total: number; fetched: number; added: number; skipped: number; truncated: boolean }>(
+      'POST', '/api/v1/playlists/import', { platform, url, requested_by },
+    ),
   playlistCreate: (name: string, requested_by?: string) =>
     req<Playlist>('POST', '/api/v1/playlists', { name, requested_by }),
   playlistRename: (id: string, name: string) => req<{ ok: boolean }>('PATCH', `/api/v1/playlists/${encodeURIComponent(id)}`, { name }),

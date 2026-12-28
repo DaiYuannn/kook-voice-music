@@ -201,6 +201,8 @@ func sourceLabel(s string) string {
 	switch s {
 	case "netease":
 		return "网易云"
+	case "huawei":
+		return "华为音乐"
 	case "qq_music":
 		return "QQ音乐"
 	case "bilibili":

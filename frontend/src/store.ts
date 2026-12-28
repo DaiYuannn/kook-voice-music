@@ -399,6 +399,19 @@ export const usePlayerStore = defineStore('player', () => {
   async function loadPlays(range = '7d') {
     try { playsReport.value = await api.plays(range, 20, userId.value) } catch {}
   }
+  async function importPlaylist(platform: 'netease' | 'qq_music' | 'huawei', url: string) {
+    const r = await run(api.importPlaylist(platform, url, userId.value))
+    if (r) {
+      await refreshPlaylists()
+      const extra = [
+        r.skipped ? `跳过会员/失效 ${r.skipped} 首` : '',
+        r.truncated ? `仅导入前 ${r.fetched} 首` : '',
+      ].filter(Boolean).join('，')
+      notify(`已导入「${r.name}」${r.added} 首${extra ? '（' + extra + '）' : ''}`)
+    }
+    return r ?? null
+  }
+
   async function createInvite(ttlHours = 24) {
     return await run(api.invite(ttlHours, 0))
   }
@@ -571,6 +584,7 @@ export const usePlayerStore = defineStore('player', () => {
     playsReport,
     loadPlays,
     createInvite,
+    importPlaylist,
   }
 })
 

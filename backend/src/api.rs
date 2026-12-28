@@ -191,7 +191,7 @@ pub async fn queue_add(
 }
 
 fn validate_track_fields(source: &str, source_id: &str, title: &str) -> Result<(), ApiError> {
-    if !matches!(source, "netease" | "qq_music" | "bilibili") {
+    if !matches!(source, "netease" | "qq_music" | "bilibili" | "huawei") {
         return Err(ApiError::bad("不支持的在线音源"));
     }
     if source_id.is_empty() || source_id.len() > 64 || title.is_empty() || title.chars().count() > 300 {
@@ -489,6 +489,61 @@ pub async fn favorites_delete(
     require_admin(&st, &headers)?;
     let ok = crate::library::delete_favorite(&st.db, id).await.map_err(ApiError::internal)?;
     Ok(Json(json!({ "ok": ok })))
+}
+
+#[derive(Deserialize)]
+pub struct ImportPlaylistBody {
+    pub platform: String,
+    #[serde(alias = "url_or_id", alias = "input", alias = "link")]
+    pub url: Option<String>,
+    pub name: Option<String>,
+    pub requested_by: Option<String>,
+}
+
+pub async fn playlists_import(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ImportPlaylistBody>,
+) -> Result<Json<Value>, ApiError> {
+    let sess = require_admin(&st, &headers)?;
+    let input = body
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad("请粘贴歌单分享链接或歌单 ID"))?;
+    if input.chars().count() > 2048 {
+        return Err(ApiError::bad("链接过长"));
+    }
+    let by = body.requested_by.unwrap_or_else(|| format!("web:{}", sess.username));
+    let imported = crate::playlist_import::import_playlist(&st.cfg, &body.platform, input)
+        .await
+        .map_err(ApiError::bad)?;
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| imported.name.clone());
+    let name: String = name.chars().take(60).collect();
+    let pl = crate::library::create_playlist(&st.db, &name, &by)
+        .await
+        .map_err(ApiError::bad)?;
+    let id = pl.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let added = crate::library::add_playlist_items(&st.db, &id, &imported.items)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({
+        "id": id,
+        "name": name,
+        "platform": imported.platform,
+        "total": imported.total,
+        "fetched": imported.items.len(),
+        "added": added,
+        "skipped": imported.skipped,
+        "truncated": imported.truncated,
+    })))
 }
 
 pub async fn playlists_list(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {

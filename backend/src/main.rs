@@ -11,6 +11,7 @@ mod kook;
 mod library;
 mod loudness;
 mod lyrics;
+mod playlist_import;
 mod resolver;
 mod state;
 mod stats;
@@ -150,6 +151,7 @@ fn build_router(state: AppState) -> Router {
         .route("/v1/favorites", get(api::favorites_list).post(api::favorites_add))
         .route("/v1/favorites/{id}", delete(api::favorites_delete))
         .route("/v1/playlists", get(api::playlists_list).post(api::playlists_create))
+        .route("/v1/playlists/import", post(api::playlists_import))
         .route("/v1/playlists/{id}", patch(api::playlists_patch).delete(api::playlists_delete))
         .route("/v1/playlists/{id}/items", get(api::playlist_items_get).post(api::playlist_items_add))
         .route("/v1/playlists/{id}/items/{item_id}", delete(api::playlist_item_delete))

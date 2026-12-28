@@ -446,6 +446,7 @@ pub fn source_label(source: &str) -> &'static str {
         "netease" => "网易云",
         "qq_music" => "QQ音乐",
         "bilibili" => "B站",
+        "huawei" => "华为音乐",
         "local" => "本地",
         _ => "在线",
     }

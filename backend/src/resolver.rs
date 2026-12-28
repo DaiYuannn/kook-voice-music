@@ -611,8 +611,81 @@ pub async fn search_all_page(cfg: &Config, q: &str, source: &str, limit: usize, 
     (items, errs, has_more)
 }
 
+fn match_norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// 华为音乐等只有元数据的曲目：按「歌名 + 歌手」在网易云/QQ音乐中匹配最接近的可播放音源。
+pub async fn match_song(cfg: &Config, title: &str, artist: Option<&str>) -> Option<SearchItem> {
+    let title = title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let mut q = title.to_string();
+    if let Some(a) = artist.map(str::trim).filter(|a| !a.is_empty()) {
+        if !q.contains(a) {
+            q = format!("{q} {a}");
+        }
+    }
+    let (ne, qq) = tokio::join!(
+        netease_search(cfg, &q, 5, 0),
+        qq_search(cfg, &q, 5, 1)
+    );
+    let mut cands: Vec<SearchItem> = Vec::new();
+    if let Ok(v) = ne { cands.extend(v); }
+    if let Ok(v) = qq { cands.extend(v); }
+    if cands.is_empty() {
+        return None;
+    }
+    let nt = match_norm(title);
+    let na = artist.map(match_norm).unwrap_or_default();
+    let mut best: Option<(i32, SearchItem)> = None;
+    for it in cands {
+        let mut score = 0i32;
+        let tt = match_norm(&it.title);
+        if tt == nt {
+            score += 6;
+        } else if !tt.is_empty() && (tt.contains(&nt) || nt.contains(&tt)) {
+            score += 2;
+        }
+        if !na.is_empty() {
+            let aa = it.artist.as_deref().map(match_norm).unwrap_or_default();
+            if aa == na {
+                score += 4;
+            } else if !aa.is_empty() && (aa.contains(&na) || na.contains(&aa)) {
+                score += 2;
+            }
+        }
+        if !it.vip {
+            score += 1;
+        }
+        if best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, it));
+        }
+    }
+    best.map(|(_, it)| it)
+}
+
 /// 兼容旧调用（KOOK 指令/点歌选版本）：默认第一页
 pub async fn search_all(cfg: &Config, q: &str, source: &str, limit: usize) -> (Vec<SearchItem>, Vec<String>) {
     let (items, errs, _) = search_all_page(cfg, q, source, limit, 1).await;
     (items, errs)
+}
+
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn match_huawei_online() {
+        let cfg = Config::from_env();
+        let it = match_song(&cfg, "免我蹉跎苦", Some("黄龄")).await;
+        println!("matched: {:?}", it.as_ref().map(|x| (&x.source, &x.source_id, &x.title, &x.artist)));
+        assert!(it.is_some());
+    }
 }

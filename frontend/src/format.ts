@@ -16,6 +16,8 @@ export function sourceLabel(s: string | null | undefined): string {
       return 'QQ音乐'
     case 'netease':
       return '网易云'
+    case 'huawei':
+      return '华为音乐'
     case 'direct_url':
       return '直链'
     case 'multi':

@@ -11,6 +11,16 @@ const checked = ref<Record<string, boolean>>({})
 const newName = ref('')
 const targetPlaylist = ref('')
 const loading = ref(false)
+const showImport = ref(false)
+const importPlatform = ref<'netease' | 'qq_music' | 'huawei'>('netease')
+const importUrl = ref('')
+const importing = ref(false)
+const importOptions: { id: 'netease' | 'qq_music' | 'huawei'; label: string; placeholder: string }[] = [
+  { id: 'netease', label: '网易云音乐', placeholder: '粘贴网易云歌单链接，如 https://music.163.com/playlist?id=...' },
+  { id: 'qq_music', label: 'QQ音乐', placeholder: '粘贴QQ音乐歌单链接，如 https://y.qq.com/n/ryqq/playlist/...' },
+  { id: 'huawei', label: '华为音乐', placeholder: '粘贴华为音乐歌单分享链接（支持短链）' },
+]
+const importPlaceholder = computed(() => importOptions.find((x) => x.id === importPlatform.value)?.placeholder || '')
 
 const isFavorites = computed(() => activeList.value === 'favorites')
 const items = computed<FavoriteItem[]>(() =>
@@ -123,6 +133,23 @@ async function enqueueAll(mode: 'append' | 'next') {
   if (!items.value.length) { store.notify('歌单是空的', 'err'); return }
   await store.enqueuePlaylist(activeList.value, mode)
 }
+async function doImport() {
+  const url = importUrl.value.trim()
+  if (!url || importing.value) return
+  importing.value = true
+  try {
+    const r = await store.importPlaylist(importPlatform.value, url)
+    if (r) {
+      importUrl.value = ''
+      showImport.value = false
+      activeList.value = r.id
+      targetPlaylist.value = r.id
+      await store.openPlaylist(r.id)
+    }
+  } finally {
+    importing.value = false
+  }
+}
 </script>
 
 <template>
@@ -146,6 +173,7 @@ async function enqueueAll(mode: 'append' | 'next') {
           @keyup.enter="createPl"
         />
         <button class="btn-primary" @click="createPl">新建歌单</button>
+        <button class="btn-ghost" @click="showImport = !showImport">导入歌单</button>
         <template v-if="!isFavorites && currentPlaylist">
           <button class="btn-ghost" @click="renamePl">重命名</button>
           <button class="btn-ghost text-red-300" @click="deletePl">删除歌单</button>
@@ -153,6 +181,27 @@ async function enqueueAll(mode: 'append' | 'next') {
         <div class="flex-1"></div>
         <button class="btn-ghost" :disabled="!items.length" @click="enqueueAll('append')">全部点歌</button>
         <button class="btn-ghost" :disabled="!items.length" @click="enqueueAll('next')">全部下一首</button>
+      </div>
+
+      <!-- 导入外部歌单 -->
+      <div v-if="showImport" class="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-medium text-emerald-200">导入歌单</span>
+          <select v-model="importPlatform" class="rounded-lg border border-white/10 bg-[#0c131a] px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+            <option v-for="op in importOptions" :key="op.id" :value="op.id">{{ op.label }}</option>
+          </select>
+          <input
+            v-model="importUrl"
+            :placeholder="importPlaceholder"
+            class="min-w-[180px] flex-1 rounded-lg border border-white/10 bg-[#0c131a] px-2.5 py-1.5 text-xs outline-none placeholder:text-slate-500 focus:border-emerald-400/60"
+            @keyup.enter="doImport"
+          />
+          <button class="btn-primary" :disabled="importing || !importUrl.trim()" @click="doImport">{{ importing ? '导入中…' : '开始导入' }}</button>
+          <button class="btn-ghost" :disabled="importing" @click="showImport = false">取消</button>
+        </div>
+        <p class="mt-2 text-[11px] text-slate-500">
+          支持网易云音乐、QQ音乐、华为音乐公开歌单分享链接（或歌单 ID）；仅导入歌曲列表，不下载音频。华为音乐曲目播放时会自动匹配网易云/QQ 音源。
+        </p>
       </div>
 
       <!-- 勾选后的批量操作 -->
